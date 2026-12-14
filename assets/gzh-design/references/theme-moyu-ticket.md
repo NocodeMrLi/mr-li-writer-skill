@@ -74,11 +74,14 @@
 <section style="background:#fffef8;border:2px solid #1a1a1a;box-shadow:4px 4px 0 #1a1a1a;margin-bottom:32px;">
   <section style="background:#059669;padding:12px 20px;display:flex;justify-content:space-between;align-items:center;">
     <section style="color:#fffef8;font-size:11px;letter-spacing:4px;font-weight:600;"><span leaf="">{{头部标签}}</span></section>
+    <!-- optional-editorial -->
     <section style="color:#fffef8;font-size:11px;letter-spacing:2px;"><span leaf="">★★★★★</span></section>
+    <!-- /optional-editorial -->
   </section>
   <section style="display:flex;">
     <section style="flex:1;min-width:0;box-sizing:border-box;padding:24px 20px;border-right:2px dashed #A7F3D0;word-break:break-word;overflow-wrap:anywhere;">
-      <section style="font-size:24px;font-weight:900;color:#1a1a1a;letter-spacing:0.5px;margin-bottom:4px;text-shadow:0.5px 0 0 #1a1a1a;text-align:left;text-align-last:left;word-spacing:normal;white-space:normal;word-break:normal;overflow-wrap:anywhere;"><span leaf="">{{大标题}}</span></section>
+      <section style="font-size:24px;font-weight:900;color:#1a1a1a;letter-spacing:0.5px;margin-bottom:4px;text-shadow:0.5px 0 0 #1a1a1a;text-align:left;text-align-last:left;word-spacing:normal;white-space:normal;word-break:normal;text-wrap:balance;overflow-wrap:anywhere;"><span leaf="">{{大标题}}</span></section>
+      <!-- optional-editorial -->
       <section style="font-size:14px;color:#666;letter-spacing:1px;margin-bottom:20px;word-break:break-word;overflow-wrap:anywhere;"><span leaf="">{{副标题}}</span></section>
       <section style="border-top:1px dashed #A7F3D0;margin-bottom:16px;"><span leaf=""><br></span></section>
       <section style="display:flex;align-items:center;gap:12px;margin-bottom:16px;">
@@ -92,6 +95,7 @@
       <section style="font-size:13px;color:#555;line-height:1.8;padding:12px;background:#F0FDF4;border:1px solid #A7F3D0;word-break:break-word;overflow-wrap:anywhere;">
         <span leaf="">{{简介段落}}</span>
       </section>
+      <!-- /optional-editorial -->
       <section style="display:flex;gap:8px;margin-top:16px;flex-wrap:wrap;">
         <section style="display:inline-block;min-width:44px;text-align:center;font-size:10px;line-height:1.4;color:#059669;border:1px solid #059669;padding:4px 10px;word-break:keep-all;overflow-wrap:normal;"><span leaf="">{{#标签1}}</span></section>
         <section style="display:inline-block;min-width:44px;text-align:center;font-size:10px;line-height:1.4;color:#059669;border:1px solid #059669;padding:4px 10px;word-break:keep-all;overflow-wrap:normal;"><span leaf="">{{#标签2}}</span></section>
@@ -104,10 +108,12 @@
         <section style="font-size:18px;font-weight:900;color:#059669;"><span leaf="">{{编号}}</span></section>
       </section>
       <section style="writing-mode:vertical-rl;font-size:9px;color:#888;letter-spacing:2px;"><span leaf="">{{竖排文字}}</span></section>
+      <!-- optional-editorial -->
       <section style="text-align:center;">
         <section style="font-size:7px;color:#999;letter-spacing:1px;"><span leaf="">GRADE</span></section>
         <section style="font-size:14px;font-weight:900;color:#059669;"><span leaf="">{{等级}}</span></section>
       </section>
+      <!-- /optional-editorial -->
     </section>
   </section>
   <section style="display:flex;justify-content:space-between;align-items:center;padding:0 8px;">

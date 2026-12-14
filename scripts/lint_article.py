@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 
 try:
+    from reader_text import process_leaks, prose_only
     from source_governance import (
         compile_named_source_regex,
         has_commercial_source_exposure,
@@ -15,6 +16,7 @@ try:
         source_role_names,
     )
 except ImportError:
+    from scripts.reader_text import process_leaks, prose_only
     from scripts.source_governance import (
         compile_named_source_regex,
         has_commercial_source_exposure,
@@ -59,6 +61,11 @@ INSIGHT_ROAD_SIGNS = (
     "还有一层",
     "只说对了一半",
     "答案恰恰相反",
+    "真正值得关注的是",
+    "更值得琢磨的是",
+    "这背后折射出",
+    "事情开始变得有意思",
+    "这至少说明了一个问题",
 )
 
 CONJUNCTIONS = (
@@ -106,17 +113,6 @@ EVIDENCE_PHRASES = (
     "公开资料显示",
 )
 
-PROCESS_LEAK_PATTERNS = (
-    (r"(抓取|爬取|采集)(到|自|于|时间|结果|数据|页面|信息)?", "出现“抓取/爬取/采集”等后台采集动作词"),
-    (r"(检索|搜索|查询)(结果|显示|发现|到|出来)", "出现“检索/搜索结果”等生产过程表述"),
-    (r"(我|我们)?(通过|使用|借助).{0,12}(搜索引擎|爬虫|脚本|工具|模型|AI|大模型|提示词|prompt)", "暴露搜索、工具、模型或提示词过程"),
-    (r"(由|通过).{0,12}(AI|模型|大模型|系统).{0,12}(生成|整理|撰写|输出)", "暴露 AI/模型生成过程"),
-    (r"(本文|本篇|文章)?(?:为|是)?\s*(二创|二次创作|二创整理|基于原文改写|基于链接改写|基于素材改写)", "把内部改写/二创口径写进读者端正文"),
-    (r"(资料|数据|信息)(抓取|爬取|采集|清洗|抽取|汇总|整理)(时间|结果|口径)?", "把内部资料处理动作写进了正文"),
-    (r"(本次|这次).{0,8}(整理|检索|搜索|抓取|采集).{0,12}(发现|得到|结果)", "出现任务执行过程口吻"),
-    (r"(截至|截止)\s*\d{4}\s*年\s*\d{1,2}\s*月\s*(抓取|爬取|采集|检索)", "时间备注使用了后台动作词"),
-    (r"\d{4}\s*年\s*\d{1,2}\s*月\s*(抓取|爬取|采集|检索)", "时间备注使用了后台动作词"),
-)
 
 def configured_commercial_source_patterns():
     path = Path(__file__).resolve().parents[1] / "references" / "commercial-source-terms.txt"
@@ -191,7 +187,7 @@ XHS_LONGFORM_PATTERNS = (
 EMOJI_OR_SYMBOL_PATTERN = re.compile(
     r"[\U0001F300-\U0001FAFF]|[✅⚠️📌✨🔥💡🌟👉❗️❤️⭐️]"
 )
-PERCENT_PATTERN = re.compile(r"(?<!\d)\d{1,3}(?:\.\d+)?%(?!\w)")
+PERCENT_PATTERN = re.compile(r"(?<!\d)\d{1,3}(?:\.\d+)?\s*[%％]")
 
 
 def parse_args():
@@ -211,7 +207,7 @@ def parse_args():
     parser.add_argument(
         "--require-sources",
         action="store_true",
-        help="要求文章包含参考资料和至少一个 URL",
+        help="要求参考资料章节内至少有一个 URL",
     )
     parser.add_argument(
         "--impact-check",
@@ -265,11 +261,18 @@ def main():
     if not re.search(r"^#\s+\S+", text, re.M):
         warnings.append("缺少一级标题，HTML 可能只能使用命令行传入的标题。")
 
-    body_start = re.sub(r"^#.*\n+", "", text.lstrip(), count=1)
-    opening_sample = body_start[:220]
-
-    if re.search(r"^(根据|数据显示|报告显示)", body_start.lstrip()):
-        warnings.append("开头直接进入来源或数据，检查是否缺少场景、问题或读者入口。")
+    prose = prose_only(text)
+    opening_sample = prose[:220]
+    narrator = re.search(
+        r"(?:视频|截图|群聊记录|原文|这篇文章|这段素材)(?:中|里)?(?:可以看到|提到|有一句话|说到)|看完这段素材",
+        prose,
+    )
+    if narrator:
+        warnings.append("“%s”可能在解说素材。报道事件时直说发生了什么，评论原作或需交代证据时保留出处。" % narrator.group())
+    if re.search(r"我(?:们)?(?:自己|实际|亲自)?(?:实测|亲测|测试了|跑了|上手试了)", prose):
+        warnings.append("核对亲测归属。若是他人测试，保留测试者、条件和结果，别改成自己的经历。")
+    if re.search(r"(?:时间会给出答案|我们将继续关注|这才是故事真正的开始|让我们拭目以待)[。！…]*$", prose):
+        warnings.append("检查结尾是否多说了一句。若没有新信息，可停在上一句。")
 
     for pattern in VIRTUAL_OPENING_PATTERNS:
         if re.search(pattern, opening_sample):
@@ -282,13 +285,13 @@ def main():
             break
 
     for phrase in AI_PHRASES:
-        count = text.count(phrase)
+        count = prose.count(phrase)
         if count:
             warnings.append("发现疑似模板化表达“%s” %d 次。" % (phrase, count))
 
     reversal_hits = []
     for pattern in SEMANTIC_REVERSAL_PATTERNS:
-        reversal_hits.extend(re.findall(pattern, text, re.S))
+        reversal_hits.extend(re.findall(pattern, prose))
     if reversal_hits:
         warnings.append(
             "发现疑似翻案修辞动作 %d 处；检查是否先替读者虚构误解再宣布洞察。真实的认识变化可以保留，换皮套路应改为直接判断和依据。"
@@ -296,7 +299,7 @@ def main():
         )
 
     nominalization_hits = sum(
-        len(re.findall(pattern, text)) for pattern in NOMINALIZATION_PATTERNS
+        len(re.findall(pattern, prose)) for pattern in NOMINALIZATION_PATTERNS
     )
     if nominalization_hits >= 2:
         warnings.append(
@@ -304,37 +307,30 @@ def main():
             % nominalization_hits
         )
 
-    road_sign_hits = sum(text.count(phrase) for phrase in INSIGHT_ROAD_SIGNS)
+    road_sign_hits = sum(prose.count(phrase) for phrase in INSIGHT_ROAD_SIGNS)
     if road_sign_hits >= 2:
         warnings.append(
             "洞察路标出现 %d 次；不要靠“更深一层/真正的问题”给段落排队，让材料和因果承担推进。"
             % road_sign_hits
         )
 
-    total_han = han_count(text)
-    conjunction_hits = sum(text.count(word) for word in CONJUNCTIONS)
+    total_han = han_count(prose)
+    conjunction_hits = sum(prose.count(word) for word in CONJUNCTIONS)
     if total_han >= 600 and conjunction_hits * 1000 / total_han > 9:
         warnings.append(
             "连词密度偏高；检查是否每段都靠因为/所以/然而等路标连接，能由语序和事理自然衔接的可删减。"
         )
 
-    cv_result = sentence_length_cv(text)
+    cv_result = sentence_length_cv(prose)
     if cv_result and cv_result[0] < 0.38:
         warnings.append(
             "全文 %d 个句子的长度过于接近；检查是否形成统一节拍。只在内容需要时调整长短，不要机械打散。"
             % cv_result[1]
         )
 
-    process_leaks = []
-    for pattern, message in PROCESS_LEAK_PATTERNS:
-        matches = re.findall(pattern, text, re.I)
-        if matches:
-            process_leaks.append(message)
-    if process_leaks:
-        message = (
-            "正文疑似暴露内容生产/资料处理过程：%s。请改为读者可接受的来源口径，如“信息截至 YYYY-MM-DD”“据官网当前页面”“公开资料显示”，不要出现抓取、爬取、采集、检索结果、AI 生成、提示词等后台动作。"
-            % "；".join(dict.fromkeys(process_leaks))
-        )
+    leaks = process_leaks(text)
+    if leaks:
+        message = "正文疑似暴露写作过程，%s。" % "；".join(leaks)
         warnings.append(message)
         if args.strict_delivery:
             errors.append("严格交付门禁：%s" % message)
@@ -353,7 +349,7 @@ def main():
         if args.strict_delivery:
             errors.append("严格交付门禁：%s" % message)
 
-    if re.search(r"我亲自|我亲身|我翻了[一二三四五六七八九十0-9]+份|我采访过", text):
+    if re.search(r"我亲自|我亲身|我翻了[一二三四五六七八九十0-9]+份|我采访过", prose_only(text, keep_headings=True)):
         message = "发现可能未经证实的第一人称经历或采访表达，请核对来源。"
         warnings.append(message)
         if args.strict_delivery:
@@ -367,9 +363,13 @@ def main():
             warnings.append("标题超过 60 个字符，检查搜索结果和移动端展示。")
 
     if args.require_sources:
-        if not re.search(r"^##\s+(参考资料|References)\s*$", text, re.M):
+        heading = re.search(r"^##[ \t]+(?:参考资料|References)[ \t]*$", text, re.M)
+        references = ""
+        if not heading:
             errors.append("缺少“## 参考资料”或“## References”章节。")
-        if not re.search(r"https?://\S+", text):
+        else:
+            references = re.split(r"^#{1,2}\s+", text[heading.end():], maxsplit=1, flags=re.M)[0]
+        if not re.search(r"https?://\S+", references):
             errors.append("参考资料章节中没有可验证的 URL。")
 
     if PERCENT_PATTERN.search(text) and not re.search(r"https?://\S+", text):
@@ -381,7 +381,7 @@ def main():
     evidence_hits = sum(text.count(phrase) for phrase in EVIDENCE_PHRASES)
     density = args.evidence_density
     is_low_density = density in {"low", "minimal", "低", "极低"}
-    if args.genre in LOW_EVIDENCE_GENRES or is_low_density:
+    if is_low_density or (not density and args.genre in LOW_EVIDENCE_GENRES):
         if evidence_hits >= 3:
             warnings.append(
                 "低证据体裁/密度中出现数据、研究或专家话术 %d 次；检查是否喧宾夺主。"
@@ -392,7 +392,7 @@ def main():
         if args.require_sources and not re.search(r"^##\s+(参考资料|References)\s*$", text, re.M):
             warnings.append("低证据文章未列参考资料可以接受，但请确认正文没有硬事实承诺。")
 
-    if args.mode in HIGH_RISK_MODES and density in {"", "low", "minimal", "低", "极低"}:
+    if args.mode in HIGH_RISK_MODES and density in {"low", "minimal", "低", "极低"}:
         warnings.append("研究解释类文章使用低证据密度；请确认主题不是政策、价格、医疗、法律、金融等高风险硬信息。")
 
     if args.impact_check:

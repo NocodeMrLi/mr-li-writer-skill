@@ -3084,7 +3084,10 @@ class GzhThemeRegressionTests(unittest.TestCase):
     def test_fallback_signature_has_no_unfilled_placeholders(self):
         rendered = build_gzh.build_section("# 标题\n\n正文一段。", "标题", build_gzh.THEMES["moyu-green"])
         self.assertNotIn("{{", rendered)
-        self.assertIn("我是 Mr.Li Writer", rendered)
+        self.assertNotIn("Mr.Li Writer", rendered)
+        self.assertNotIn("点赞", rendered)
+        signed = build_gzh.build_section("# 随笔\n\n文｜老周\n\n下回见。", "随笔", build_gzh.THEMES["moyu-green"])
+        self.assertEqual(signed.count("文｜老周"), 1)
 
     def test_multi_column_components_include_text_overflow_guards(self):
         checks = {

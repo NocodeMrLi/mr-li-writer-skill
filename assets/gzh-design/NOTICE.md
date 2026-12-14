@@ -16,3 +16,7 @@ builder and validator:
 - `assets/gzh-design/LICENSE`
 
 See `assets/gzh-design/LICENSE` for the full AGPL-3.0 license text.
+
+On 2026-12-14, Mr.Li Writer marked optional editorial material in the
+ticket cover, balanced the ticket and olive cover titles, and revised
+the builder and validator to preserve manuscript text and attribution.

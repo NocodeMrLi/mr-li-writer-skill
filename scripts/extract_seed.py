@@ -8,6 +8,7 @@ Scanned PDFs still require an OCR-capable PDF workflow.
 """
 
 import argparse
+import importlib
 import os
 import re
 import sys
@@ -18,7 +19,7 @@ IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".bmp", ".webp"}
 
 def check_dep(module_name, pip_name, feature):
     try:
-        return __import__(module_name)
+        return importlib.import_module(module_name)
     except ImportError:
         sys.stderr.write(
             "[缺少依赖] 功能 '%s' 需要 %s。\n"

@@ -13,6 +13,7 @@ library and assemble richer article-specific components from that source.
 """
 
 import argparse
+import datetime
 import hashlib
 import html
 import os
@@ -22,21 +23,12 @@ import subprocess
 import sys
 
 try:
+    from reader_text import process_leaks
     from source_governance import compile_named_source_regex, has_commercial_source_exposure, source_role_names
 except ImportError:
+    from scripts.reader_text import process_leaks
     from scripts.source_governance import compile_named_source_regex, has_commercial_source_exposure, source_role_names
 
-
-PROCESS_LEAK_PATTERNS = (
-    r"(抓取|爬取|采集)(到|自|于|时间|结果|数据|页面|信息)?",
-    r"(检索|搜索|查询)(结果|显示|发现|到|出来)",
-    r"(我|我们)?(通过|使用|借助).{0,12}(搜索引擎|爬虫|脚本|工具|模型|AI|大模型|提示词|prompt)",
-    r"(由|通过).{0,12}(AI|模型|大模型|系统).{0,12}(生成|整理|撰写|输出)",
-    r"(资料|数据|信息)(抓取|爬取|采集|清洗|抽取|汇总|整理)(时间|结果|口径)?",
-    r"(本次|这次).{0,8}(整理|检索|搜索|抓取|采集).{0,12}(发现|得到|结果)",
-    r"(截至|截止)\s*\d{4}\s*年\s*\d{1,2}\s*月\s*(抓取|爬取|采集|检索)",
-    r"\d{4}\s*年\s*\d{1,2}\s*月\s*(抓取|爬取|采集|检索)",
-)
 
 def configured_commercial_source_regex():
     path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "references", "commercial-source-terms.txt")
@@ -52,14 +44,9 @@ def configured_commercial_source_regex():
 
 
 def warn_process_leaks(text, label="正文"):
-    for pattern in PROCESS_LEAK_PATTERNS:
-        if re.search(pattern, text, re.I):
-            print(
-                "[警告] %s疑似暴露内容生产/资料处理过程；请改为“信息截至 YYYY-MM-DD”“据官网当前页面”“公开资料显示”等读者口径，避免抓取/爬取/采集/检索结果/AI 生成/提示词等词。"
-                % label,
-                file=sys.stderr,
-            )
-            return
+    reasons = process_leaks(text)
+    if reasons:
+        print("[警告] %s疑似暴露写作过程，%s。" % (label, "；".join(reasons)), file=sys.stderr)
 
 
 def warn_commercial_source_exposure(text, label="正文", task_state=""):
@@ -415,23 +402,12 @@ def connected_title(text):
     return "%s · %s" % (left, right)
 
 
-def emphasis_parts(text, limit=34):
-    clean = short_text(text, limit)
-    if not clean:
-        return "", "", ""
-    patterns = (
-        r"真正[^，。！？；]{1,6}",
-        r"更[^，。！？；]{1,6}",
-        r"关键[^，。！？；]{0,5}",
-        r"核心[^，。！？；]{0,5}",
-        r"不是[^，。！？；]{0,5}",
-        r"而是[^，。！？；]{0,5}",
-    )
-    match = next((found for pattern in patterns if (found := re.search(pattern, clean))), None)
-    if match is None:
-        keyword_len = min(6, len(clean))
-        return "", clean[:keyword_len], clean[keyword_len:]
-    return clean[:match.start()], match.group(0), clean[match.end():]
+def emphasis_parts(text):
+    """Highlight only a complete short clause, never an arbitrary character slice."""
+    clause = re.match(r"([^，。！？；：、]{2,10})([，。！？；：、].*)$", text)
+    if not clause:
+        return text, "", ""
+    return "", clause.group(1), clause.group(2)
 
 
 PUBLIC_FRONT_LABELS = {
@@ -486,22 +462,21 @@ def safe_front_label(label, fallback="判断参考"):
 
 def public_topic_tags(title, blocks):
     """Return reader-facing topic labels, never production metadata."""
-    text = "%s\n%s" % (title, "\n".join(block[2] if block[0] == "heading" else str(block[1]) for block in blocks if len(block) > 1))
+    text = title or ""
     rules = (
-        (("最新", "刚刚", "公布", "发布", "消息", "动态"), ("最新消息", "信息指南")),
         (("含金量", "证书", "职称资格", "软考"), ("深度解读", "判断参考")),
         (("教程", "安装", "步骤", "指南", "怎么", "如何"), ("实用指南", "行动清单")),
         (("测评", "对比", "选择", "避坑"), ("选择参考", "避坑提醒")),
         (("复盘", "案例", "实战"), ("案例复盘", "经验总结")),
         (("科技", "AI", "产品", "设计"), ("科技观察", "产品思考")),
-        (("报名", "考试", "时间"), ("考试动态", "时间提醒")),
+        (("报名", "考试"), ("考试动态", "时间提醒")),
         (("政策", "通知", "公告"), ("政策动态", "信息指南")),
         (("关系", "情感", "生活", "成长"), ("生活观察", "关系思考")),
     )
     for keywords, labels in rules:
         if any(keyword.lower() in text.lower() for keyword in keywords):
             return tuple(safe_front_label(label) for label in labels)
-    return "问题拆解", "方法参考"
+    return "", ""
 
 
 def split_display_lines(text, max_len=15, min_last=5, max_lines=3):
@@ -589,20 +564,17 @@ def is_prose_quote(text):
     return sentence_marks >= 2 and len(clean) >= 28
 
 
-def pick_first_paragraph(blocks):
-    for block in blocks:
-        if block[0] == "paragraph":
-            return block[1]
-        if block[0] == "quote":
-            return block[1]
-    return "把一个想法整理成更清楚、更适合发布的文章。"
-
-
-def pick_last_paragraph(blocks):
-    for block in reversed(blocks):
-        if block[0] == "paragraph":
-            return block[1]
-    return "真正重要的不是多写一点，而是把值得说的话说清楚。"
+def cover_lead(blocks):
+    """Promote only a complete, plain opening. Keep credits and rich text in place."""
+    content = [block for block in blocks if block[:2] != ("heading", 1)]
+    if len(content) < 2 or content[0][0] != "paragraph":
+        return None
+    text = content[0][1]
+    if re.match(r"^(?:文|作者|撰文|编辑|来源)\s*[｜|/：:]", text):
+        return None
+    if len(text) > 34 or not re.search(r"[。！？…]$", text) or re.search(r"[*~=`<>\[\]+]|https?://", text):
+        return None
+    return content[0]
 
 
 def html_text(text):
@@ -662,10 +634,8 @@ def apply_component(snippet, replacements):
             if value and not in_tag and not in_leaf:
                 return '<span leaf="">%s</span>' % value
             return value
-        if "作者名" in key:
-            return "Mr.Li Writer"
-        if "一句话简介" in key:
-            return "让想法变成文章"
+        if "作者名" in key or "一句话简介" in key:
+            return ""
         if "图片URL" in key or "个人名片" in key:
             return ""
         if "标签" in key:
@@ -686,7 +656,6 @@ def apply_component(snippet, replacements):
 
 
 def zen_hero(title, blocks):
-    intro = pick_first_paragraph(blocks)
     title_alignment = (
         "text-align:left;text-align-last:left"
         if len(re.sub(r"\s+", "", title or "")) >= 18
@@ -697,10 +666,7 @@ def zen_hero(title, blocks):
   <p style="font-family:'Noto Serif SC',Georgia,'Times New Roman',serif;font-size:19px;font-weight:600;color:#2B2B2B;margin:0 0 24px;line-height:1.85;letter-spacing:0.8px;%s;word-spacing:normal;white-space:normal;word-break:normal;overflow-wrap:anywhere;">
     <span leaf="">%s</span>
   </p>
-  <p style="font-size:12px;color:#A3A3A3;margin:0;letter-spacing:1.5px;">
-    <span leaf="">%s</span>
-  </p>
-</section>""" % (title_alignment, html_text(title), html_text("— " + short_text(intro, 22)))
+</section>""" % (title_alignment, html_text(title))
 
 
 def zen_section_title(text, number):
@@ -765,63 +731,63 @@ def component_hero(theme_key, components, title, blocks):
     display_title = connected_title(title)
     if theme_key == "zen-whitespace":
         return zen_hero(display_title, blocks)
-    intro = pick_first_paragraph(blocks)
-    quote_before, quote_keyword, quote_after = emphasis_parts(intro)
+    snippet = select_code(components, 2, 1 if theme_key == "moyu-green" else 0)
+    if not snippet:
+        raise RuntimeError("缺少封面组件: %s" % theme_key)
+    if theme_key in {"red-white", "graphite-minimal"}:
+        # A quotation card must never assign the introduction to the tool.
+        lead = cover_lead(blocks)
+        before, keyword, after = emphasis_parts(lead[1]) if lead else (display_title, "", "")
+        snippet = re.sub(r'<p\b[^>]*>\s*<span leaf="">—— {{作者名，未知则删整行}}</span>\s*</p>', '', snippet)
+        snippet = re.sub(r'<p\b[^>]*>\s*<span leaf="">(?:QUOTE|")</span>\s*</p>', '', snippet)
+        if lead:
+            header = ('<p style="font-size:19px;font-weight:800;line-height:1.55;margin:0 0 16px;'
+                      'color:%s;text-align:left;overflow-wrap:anywhere;"><span leaf="">{{标题}}</span></p>'
+                      % THEMES[theme_key]["title"])
+            snippet = snippet.replace('>', '>' + header, 1)
+        return apply_component(snippet, {
+            "标题": display_title,
+            "金句前段": before,
+            "高亮关键词": keyword,
+            "石墨下划线关键词": keyword,
+            "金句收尾": after,
+        })
+
+    line1, line2 = display_title, ""
     if theme_key == "moyu-green" and not re.search(r"[|｜]", title or ""):
         line1, line2 = split_colored_title(display_title, 13)
-    else:
-        line1, line2 = split_title(display_title, 13)
-    highlight_len = min(4, max(2, len(line1) // 3)) if len(line1) > 2 else 0
-    line1_text = line1[:-highlight_len] if highlight_len else line1
-    line1_highlight = line1[-highlight_len:] if highlight_len else ""
-    today = __import__("datetime").date.today().strftime("%Y.%m.%d")
+    today = datetime.date.today().strftime("%Y.%m.%d")
     topic_tag_1, topic_tag_2 = public_topic_tags(title, blocks)
-    if theme_key == "moyu-green":
-        if re.search(r"[|｜]", title or ""):
-            line1_text = display_title
-            line2 = ""
-        else:
-            line1_text = line1 or title
-        line1_highlight = ""
-    base = {
-        "标题": display_title,
+    # The library also contains examples for reviews with a rating and bio.
+    # There is no such metadata in the manuscript. Do not invent it.
+    snippet = re.sub(r"<!-- optional-editorial -->.*?<!-- /optional-editorial -->", "", snippet, flags=re.S)
+    if theme_key == "olive-journal":
+        snippet = re.sub(r'(<span leaf="">{{主标题}}</span>).*?</p>', r'\1</p>', snippet, flags=re.S)
+    if not topic_tag_1:
+        # No category can be inferred. Keep a quiet date band, without fake tags.
+        snippet = re.sub(r'<section [^>]*><span leaf="">{{#标签[12]}}</span></section>', '', snippet)
+    band = today if not topic_tag_1 else ""
+    return apply_component(snippet, {
         "主标题": display_title,
-        "主标题行1": line1_text or display_title,
+        "主标题行1": line1,
         "主标题行2": line2,
-        "绿色高亮词": line1_highlight,
-        "强调词": "判断",
-        "顶部标签": "MR.LI WRITER",
-        "内刊标签": "MR.LI WRITER",
-        "头部标签": "MR.LI WRITER",
-        "日期": today,
-        "副标题关键词": short_text(intro, 28),
-        "副标题说明": short_text(intro, 34),
-        "金句前段": quote_before,
-        "高亮关键词": quote_keyword,
-        "金句中段": quote_after,
-        "高亮关键词2": "",
-        "石墨下划线关键词": quote_keyword,
-        "金句收尾": "" if theme_key == "red-white" else quote_after,
-        "底部左侧文字": short_text(pick_last_paragraph(blocks), 30),
-        "底部摘要": short_text(pick_last_paragraph(blocks), 30),
+        "大标题": display_title,
+        "顶部标签": "ARTICLE",
+        "内刊标签": "JOURNAL",
+        "头部标签": "ADMIT ONE",
+        "日期": today if topic_tag_1 else "",
+        "副标题关键词": "",
+        "副标题说明": "",
+        "底部左侧文字": band,
+        "底部摘要": band,
         "标签1": topic_tag_1,
         "标签2": topic_tag_2,
         "#标签1": "#%s" % topic_tag_1,
         "#标签2": "#%s" % topic_tag_2,
         "#标签3": "#阅读笔记",
-        "大标题": display_title,
-        "副标题": short_text(intro, 28),
-        "简介段落": short_text(intro, 38),
-        "作者名": "Mr.Li Writer",
-        "作者身份": "写作与内容观察",
-        "等级": "精选",
         "编号": "001",
-        "竖排文字": "WRITER",
-    }
-    if theme_key == "moyu-green":
-        # 无右侧图片版更接近常规文章排版。
-        return apply_component(select_code(components, 2, 1), base)
-    return apply_component(select_code(components, 2, 0), base)
+        "竖排文字": "TICKET",
+    })
 
 
 def component_toc(theme_key, components, headings):
@@ -891,15 +857,6 @@ QUOTE_COMPONENT = {
     "olive-journal": 15,
 }
 
-FOOTER_COMPONENT = {
-    "moyu-green": 13,
-    "red-white": 16,
-    "graphite-minimal": 16,
-    "zen-whitespace": 15,
-    "moyu-ticket": 13,
-    "olive-journal": 28,
-}
-
 
 def component_section_title(theme_key, components, title, number):
     if theme_key == "zen-whitespace":
@@ -964,6 +921,7 @@ def component_quote(theme_key, components, text):
         "引用内容，可嵌入绿色加粗等内联样式": text,
         "重点观点": text,
         "补充说明": "",
+        "金句前半": text,
         "金句前段": text,
         "金句中段": text,
         "金句收尾": "",
@@ -1141,18 +1099,6 @@ def component_table(theme_key, headers, rows):
     )
 
 
-def component_footer(theme_key, components, blocks):
-    snippet = select_code(components, FOOTER_COMPONENT.get(theme_key, 13), 0)
-    if not snippet:
-        return signature(THEMES[theme_key])
-    return apply_component(snippet, {
-        "作者名": "Mr.Li Writer",
-        "一句话简介，如：热衷于分享 AI 观察与干货": "让写作如此简单",
-        "文末互动引导": "如果你觉得今天这篇有收获，欢迎点赞、在看、转发，我们下篇见",
-        "互动文案": "如果这篇文章对你有帮助，欢迎点赞、在看、转发。",
-    })
-
-
 def build_component_section(md_text, title, theme_key):
     components = load_theme_components(theme_key)
     if len(components) < 5:
@@ -1168,10 +1114,13 @@ def build_component_section(md_text, title, theme_key):
     headings = [b for b in blocks if b[0] == "heading"]
 
     open_tag, close_tag = component_container(components, theme)
+    promoted = cover_lead(blocks) if theme_key in {"red-white", "graphite-minimal"} else None
     parts = [open_tag, component_hero(theme_key, components, title, blocks), component_toc(theme_key, components, headings)]
     chapter = 0
     sub_count = 0
     for block in blocks:
+        if block is promoted:
+            continue
         kind = block[0]
         if kind == "heading":
             level, text = block[1], block[2]
@@ -1200,7 +1149,6 @@ def build_component_section(md_text, title, theme_key):
             parts.append(image_block(block[1], block[2], theme))
         elif kind == "hr":
             parts.append(hr(theme))
-    parts.append(component_footer(theme_key, components, blocks))
     parts.append(close_tag)
     parts.append('<p style="display:none;"><mp-style-type data-value="3"></mp-style-type></p>')
     return repair_centered_text_orphans("\n".join(p for p in parts if p))
@@ -1265,7 +1213,7 @@ def hero(title, theme):
 <section style="margin:10px 10px 32px;background:{surface};border-radius:{radius};box-shadow:{shadow};padding:28px 24px 24px;overflow:hidden;border:1px solid {line};">
   <p style="font-size:12px;color:{main};font-weight:800;margin:0 0 10px;letter-spacing:2px;">{label}</p>
   <p style="font-size:23px;font-weight:900;color:{title_color};margin:0;line-height:1.55;">{title}</p>
-</section>""".format(surface=theme["surface"], radius=theme["radius"], shadow=theme["shadow"], line=theme["line"], main=theme["main"], title_color=theme["title"], label=leaf("MR.LI WRITER"), title=leaf(title))
+</section>""".format(surface=theme["surface"], radius=theme["radius"], shadow=theme["shadow"], line=theme["line"], main=theme["main"], title_color=theme["title"], label=leaf("ARTICLE"), title=leaf(title))
 
 
 def toc(headings, theme):
@@ -1368,10 +1316,6 @@ def hr(theme):
     return '<section style="padding:0 10px;"><section style="height:1px;background:linear-gradient(to right,transparent,%s,%s,%s,transparent);margin:36px 0;"><span leaf=""><br></span></section></section>' % (theme["mark"], theme["main"], theme["mark"])
 
 
-def signature(theme):
-    return '<section style="margin:44px 10px 10px;padding:22px 20px;background:%s;border-radius:%s;border:1px solid %s;text-align:center;"><p style="font-size:14px;color:%s;margin:0 0 8px;line-height:1.8;">%s</p><p style="font-size:12px;color:%s;margin:0;">%s</p></section>' % (theme["light"], theme["radius"], theme["lighter"], theme["text"], leaf("我是 Mr.Li Writer，让想法变成文章"), theme["muted"], leaf("如果你觉得今天这篇有收获，欢迎点赞、在看、转发，我们下篇见"))
-
-
 def build_section(md_text, title, theme):
     blocks = parse_blocks(md_text)
     if not title:
@@ -1411,7 +1355,6 @@ def build_section(md_text, title, theme):
             parts.append(image_block(block[1], block[2], theme))
         elif kind == "hr":
             parts.append(hr(theme))
-    parts.append(signature(theme))
     parts.append("</section>")
     return repair_centered_text_orphans("\n".join(p for p in parts if p))
 
@@ -1634,7 +1577,8 @@ def main():
     warn_process_leaks(md_text)
     warn_commercial_source_exposure(md_text, task_state=args.task_state)
 
-    title = args.title or os.path.splitext(os.path.basename(md_path))[0]
+    heading = next((block[2] for block in parse_blocks(md_text) if block[:2] == ("heading", 1)), "")
+    title = args.title or heading or os.path.splitext(os.path.basename(md_path))[0]
     theme_key, reason = resolve_theme(args.theme, md_text, title)
     theme = THEMES[theme_key]
     try:
