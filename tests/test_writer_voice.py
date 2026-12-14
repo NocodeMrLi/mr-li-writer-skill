@@ -89,6 +89,19 @@ class VoiceChecks(unittest.TestCase):
     def test_separate_paragraphs_cannot_form_a_reversal(self):
         self.assertNotIn("翻案", self.lint("这不是我的稿子。\n\n而是另一个故事。").stdout)
 
+    def test_tone_notes_prompt_review_without_imposing_a_style(self):
+        for body in ("【本段语气：从惊讶转入理性】\n消息已经确认。",
+                     "（此处切换为冷幽默口吻）\n好消息只剩一行。"):
+            result = self.lint(body)
+            self.assertEqual(result.returncode, 0)
+            self.assertIn("语气批注", result.stdout)
+        for body in ("他说：“【本段语气：平静】是给演员看的。”",
+                     "语气：克制。这里讨论的是戏剧教学。",
+                     "“说正经的。”她笑了笑。",
+                     "今天闭馆。\n\n明早九点开门。",
+                     "> 【本段语气：平静】\n\n```\n（此处切换为冷幽默口吻）\n```"):
+            self.assertNotIn("语气批注", self.lint(body).stdout)
+
     def test_byline_is_local_to_the_current_request(self):
         body = "文｜晴子\n\n她给的样稿里写着“文｜小路”。"
         self.assertEqual(self.lint(body, "--byline", "晴子").returncode, 0)

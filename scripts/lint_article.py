@@ -283,6 +283,10 @@ def main():
         warnings.append("缺少一级标题，HTML 可能只能使用命令行传入的标题。")
 
     prose = prose_only(text)
+    # Flag editorial stage directions, never infer tone from sentence length.
+    if re.search(r"^[ \t]*(?:【(?:本段|此处)(?:语气|口吻)[：:][^】\n]+】|"
+                 r"（(?:本段|此处)切换为[^）\n]{1,20}(?:语气|口吻)）)", prose, re.M):
+        warnings.append("可能留有语气批注。成稿去掉给执笔人的提示，教学示例和必要原文照留。")
     if args.byline is not None:
         names = re.findall(r"^[ \t]*(?:\*\*)?文[ \t]*[｜|][ \t]*(.*?)(?:\*\*)?[ \t]*$",
                            prose_only(text, keep_inline=True), re.M)
