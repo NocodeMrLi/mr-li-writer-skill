@@ -96,3 +96,7 @@
 > 写到他得证明自己没答应过就停。
 
 更多例子见[作者口吻与改稿方法](../references/humanize-rules.md)。需要核对实现时可看[主入口](../SKILL.md)、[发布文件检查](../references/publication-checks.md)和[回归用例](../tests/test_writer_voice.py)。
+
+## 首次推送后补修
+
+[首次 GitHub 检查](https://github.com/NocodeMrLi/mr-li-writer-skill/actions/runs/49204279658)中，Python 3.11 和 3.13 两组通过。3.9 组在安装解释器时停止，Ubuntu 26.04 没有对应构建。仅将这组固定在 Ubuntu 24.04，保留原有三组测试。宣传片工具的依赖检查也未通过，已把 Sharp 和锁文件从 0.35.4 更新到 0.35.6，保留原有审计标准。宣传片内容未改动。

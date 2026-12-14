@@ -337,7 +337,7 @@ class RepositoryAutomationQualityTests(unittest.TestCase):
     def test_promo_renderer_uses_security_fixed_sharp_line(self):
         package = json.loads((ROOT / "promo-video/package.json").read_text(encoding="utf-8"))
         version = tuple(int(part) for part in package["dependencies"]["sharp"].split("."))
-        self.assertGreaterEqual(version, (0, 35, 0))
+        self.assertGreaterEqual(version, (0, 35, 5))
         self.assertEqual(package["engines"]["node"], ">=20.9.0")
 
 

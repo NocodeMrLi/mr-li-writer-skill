@@ -10,7 +10,7 @@
     "inspect": "ffprobe -v error -show_entries stream=codec_name,width,height,r_frame_rate -show_entries format=duration -of default=noprint_wrappers=1 out/mr-li-writer-promo-silent.mp4"
   },
   "dependencies": {
-    "sharp": "0.35.4"
+    "sharp": "0.35.6"
   },
   "engines": {
     "node": ">=20.9.0"
