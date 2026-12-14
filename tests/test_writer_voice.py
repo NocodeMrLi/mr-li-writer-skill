@@ -89,8 +89,66 @@ class VoiceChecks(unittest.TestCase):
     def test_separate_paragraphs_cannot_form_a_reversal(self):
         self.assertNotIn("翻案", self.lint("这不是我的稿子。\n\n而是另一个故事。").stdout)
 
+    def test_byline_is_local_to_the_current_request(self):
+        body = "文｜晴子\n\n她给的样稿里写着“文｜小路”。"
+        self.assertEqual(self.lint(body, "--byline", "晴子").returncode, 0)
+        for expected in ("小路", ""):
+            result = self.lint(body, "--byline", expected)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("署名", result.stdout)
+        self.assertEqual(self.lint("> 文｜晴子", "--byline", "").returncode, 0)
+        self.assertEqual(self.lint("**文｜「读城」编辑部**", "--byline", "「读城」编辑部").returncode, 0)
+        self.assertEqual(self.lint("记录。\n\n```\n文｜旧名\n```", "--byline", "").returncode, 0)
+        self.assertEqual(self.lint("没有写名字。", "--byline", "晴子").returncode, 1)
+        self.assertEqual(self.lint("文｜晴子\n\n文｜小路", "--byline", "晴子").returncode, 1)
+        self.assertEqual(self.lint("文｜小路").returncode, 0)
+
+    def test_comparison_flags_reused_turns_without_rejecting_or_matching_references(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "first.md"
+            end = "早点说还得等这么久，我就能赶上那班公交车了。"
+            tail = "\n\n> 这句长长的引文出现在两篇不同的文章里。\n\n## 参考资料\n\nhttps://example.com/long/path"
+            path.write_text("# 第一篇\n\n坐车。\n\n" + end + tail, encoding="utf-8")
+            result = self.lint("换个开头。\n\n" + end + tail, "--compare-with", str(path))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("收尾", result.stdout)
+            other = Path(tmp) / "another" / path.name
+            other.parent.mkdir()
+            other.write_bytes(path.read_bytes())
+            both = self.lint(end, "--compare-with", str(path), "--compare-with", str(other))
+            self.assertIn(str(path), both.stdout)
+            self.assertIn(str(other), both.stdout)
+            self.assertNotIn("相似", self.lint("这回骑车了。" + tail, "--compare-with", str(path)).stdout)
+            self.assertEqual(self.lint("骑车。", "--compare-with", str(path) + ".missing").returncode, 2)
+
 
 class ReaderCopy(unittest.TestCase):
+    def test_note_preview_keeps_only_this_drafts_byline(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)
+            state = confirmed_state("小红书", "手机卡片预览", "写小红书随笔，只基于我给的资料写，不再外查")
+            for key, value in (("content_goal", "普通传播"), ("writing_direction", "生活随笔")):
+                state[key].update(value=value, user_quote=value)
+            (path / "state.json").write_text(json.dumps(state), encoding="utf-8")
+            for credit in ("文｜阿黎", "", "文｜小青 & 大林"):
+                with self.subTest(credit=credit):
+                    source = "# 一次停更\n\n" + credit + "\n\n周五恢复更新。"
+                    (path / "note.md").write_text(source, encoding="utf-8")
+                    result = subprocess.run(
+                        [sys.executable, str(ROOT / "scripts/build_html.py"), "note.md",
+                         "--platform", "小红书", "--task-state", "state.json", "--emit-pair"],
+                        cwd=path, capture_output=True, text=True,
+                    )
+                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                    for filename in ("note.html", "note-preview.html"):
+                        page = (path / filename).read_text(encoding="utf-8")
+                        card = visible(page.split("<article", 1)[1].split("</article>", 1)[0])
+                        self.assertNotIn("Mr.LiWriter", card)
+                        self.assertEqual(card.count("文｜"), int(bool(credit)))
+                        self.assertIn(visible(credit) + "周五恢复更新。", card)
+                    copied = re.search(r'<textarea[^>]*id="plainText"[^>]*>(.*?)</textarea>', page, re.S)
+                    self.assertEqual(html.unescape(copied.group(1)), build_html.markdown_to_plain_text(source))
+
     def test_themes_preserve_title_credit_quote_and_actual_last_line_once(self):
         lines = ["门又开了", "文｜小李", "周一锁上了门。", "钥匙呢？", "钥匙还插在门上。"]
         md = "# %s\n\n%s\n\n%s\n\n> %s\n\n%s" % tuple(lines)

@@ -28,7 +28,7 @@ def process_leaks(text):
     return [reason for pattern, reason in PROCESS_LEAKS if re.search(pattern, text, re.I | re.M)]
 
 
-def prose_only(text, *, keep_headings=False):
+def prose_only(text, *, keep_headings=False, keep_inline=False):
     """Exclude examples, quotations and reference entries from style heuristics."""
     lines = []
     fence = None
@@ -47,6 +47,7 @@ def prose_only(text, *, keep_headings=False):
             references = bool(re.fullmatch(r"##\s+(参考资料|References)\s*", stripped))
         if stripped.startswith(">") or (not keep_headings and (references or stripped.startswith("#"))):
             continue
-        line = re.sub(r"`[^`]*`|“[^”]*”|「[^」]*」|\]\(https?://[^)]+\)", " ", line)
+        if not keep_inline:
+            line = re.sub(r"`[^`]*`|“[^”]*”|「[^」]*」|\]\(https?://[^)]+\)", " ", line)
         lines.append(line)
     return "\n".join(lines).strip()

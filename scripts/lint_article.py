@@ -203,6 +203,9 @@ def parse_args():
         help="证据密度: high/medium/low/minimal 或 高/中/低/极低",
     )
     parser.add_argument("--title", default="", help="可选标题，用于长度检查")
+    parser.add_argument("--byline", help="核对独立的“文｜姓名”署名行，传空字符串表示无署名")
+    parser.add_argument("--compare-with", action="append", default=[], type=Path,
+                        help="对照同题稿的开头和收尾，可多次指定，仅提示")
     parser.add_argument("--task-state", default="", help="可选任务状态 JSON，用于按来源角色拦截不可显名机构")
     parser.add_argument(
         "--require-sources",
@@ -229,6 +232,24 @@ def parse_args():
 
 def han_count(text):
     return len(re.findall(r"[\u4e00-\u9fff]", text))
+
+
+def framing(prose):
+    """Keep the edges of prose only. Shared news facts are not a style verdict."""
+    lines = [line for line in prose.splitlines()
+             if not re.match(r"^\s*(?:\*\*)?文\s*[｜|]", line)]
+    clean = re.sub(r"[\W_]+", "", "".join(lines)).lower()
+    return clean[:80], clean[-80:]
+
+
+def similar_edges(current, previous):
+    def chunks(s, size):
+        return {s[i:i + size] for i in range(len(s) - size + 1)}
+
+    for name, left, right in zip(("开头", "收尾"), current, previous):
+        # A shared run or several shorter fragments merit a second look.
+        if chunks(left, 14) & chunks(right, 14) or len(chunks(left, 4) & chunks(right, 4)) >= 14:
+            yield name
 
 
 def sentence_length_cv(text):
@@ -262,6 +283,22 @@ def main():
         warnings.append("缺少一级标题，HTML 可能只能使用命令行传入的标题。")
 
     prose = prose_only(text)
+    if args.byline is not None:
+        names = re.findall(r"^[ \t]*(?:\*\*)?文[ \t]*[｜|][ \t]*(.*?)(?:\*\*)?[ \t]*$",
+                           prose_only(text, keep_inline=True), re.M)
+        expected = args.byline.strip()
+        if names != ([expected] if expected else []):
+            errors.append("署名与本篇指定不符。核对独立的“文｜姓名”行，未要求署名时删去旧署名。")
+    for previous in args.compare_with:
+        try:
+            other = prose_only(previous.read_text(encoding="utf-8"))
+        except (OSError, UnicodeError) as exc:
+            print("[错误] 无法读取对照稿 %s: %s" % (previous, exc))
+            return 2
+        edges = list(similar_edges(framing(prose), framing(other)))
+        if edges:
+            warnings.append("与 %s 的%s措辞相似。对照切口、判断和落点，必要事实与作者原话照留。"
+                            % (previous, "、".join(edges)))
     opening_sample = prose[:220]
     narrator = re.search(
         r"(?:视频|截图|群聊记录|原文|这篇文章|这段素材)(?:中|里)?(?:可以看到|提到|有一句话|说到)|看完这段素材",

@@ -434,8 +434,7 @@ body{margin:0;color:#212322;font:15px/1.7 -apple-system,BlinkMacSystemFont,"Ping
   overflow:hidden;border:1px solid rgba(30,40,34,.08);}
 .note-head{display:flex;align-items:center;gap:10px;padding:16px 18px;border-bottom:1px solid #f0f1ef;}
 .avatar{width:34px;height:34px;border-radius:50%;background:linear-gradient(135deg,#dff7e8,#ffe9ef);}
-.author{font-size:13px;font-weight:700;color:#252725;}
-.meta{font-size:11px;color:#929891;}
+.meta{font-size:13px;font-weight:700;color:#252725;}
 .note-body{padding:18px 20px 22px;}
 .note-body h1{margin:0 0 12px;font-size:23px;line-height:1.25;letter-spacing:0;font-weight:800;color:#1f2320;}
 .note-body h2,.note-body h3{margin:20px 0 8px;font-size:16px;line-height:1.45;color:#1f2320;}
@@ -466,10 +465,7 @@ body{margin:0;color:#212322;font:15px/1.7 -apple-system,BlinkMacSystemFont,"Ping
   <article class="note-card">
     <header class="note-head">
       <div class="avatar" aria-hidden="true"></div>
-      <div>
-        <div class="author">Mr.Li Writer</div>
-        <div class="meta">小红书笔记预览</div>
-      </div>
+      <div class="meta">小红书笔记预览</div>
     </header>
     <section class="note-body" id="article">
       __BODY__
