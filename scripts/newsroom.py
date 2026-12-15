@@ -2,16 +2,19 @@
 """Prepare news-writing requests or run through a caller-supplied model callback."""
 import argparse
 import re
+from html import unescape
 from pathlib import Path
 
 if __package__:
-    from .reader_text import transition_signals
+    from .reader_text import plain_language_notes, transition_signals
 else:
-    from reader_text import transition_signals
+    from reader_text import plain_language_notes, transition_signals
 
 ROOT = Path(__file__).resolve().parents[1]
 SECTIONS = {"read": "试读", "revise": "作者改稿", "check": "核对", "finish": "签发", "proof": "校样", "final": "对读定稿"}
 STAGES = ("draft", *SECTIONS)
+# The shared editing guidance is part of the final pass, not another model call.
+SECTIONS = {**SECTIONS, "polish": "把话写自然"}
 
 
 def before(text, heading):
@@ -55,15 +58,26 @@ def caption_request(task):
     if (len(lines) - len(unique) >= 2 and len("".join(unique)) < 700
             and not re.search(r"原样|照录|逐字|一字不改|保留原话", brief)
             and re.search(r"图说|图集|图为|记者[^\n]{1,25}摄(?:\s|$)", task)):
-        return ("写给平常不大看这类新闻的人。按委托交一篇有标题、有自己看法的小随笔，"
-                "篇幅根据材料决定。先想想这条新闻跟我们过的日子，哪里连得上。"
-                "能不能从那件在别人眼里很小的事情里，讲出一点让人回头想想自己的感受？"
-                "真想多说两句的地方把来龙去脉讲透。别忙着押韵、起漂亮名字、替新闻做总结。"
-                "只按以下文字写事实。动作要用原话，别加姿势、神态、颜色、声音、票价、历史或先后。"
-                "不能杜撰亲历或复述未见的画面。联想只谈日常，和现场分开。"
-                "交代出处，不要交代写作过程。只交标题和正文。\\n\\n"
+        return ("按这次委托写完文章。图注里有意思的细节可以慢慢讲，几句话能说清也很好。"
+                "只用下面的资料。图注可能拍于不同时间。保留原来的动作和归属，不补亲历、声音、"
+                "神态或没有看到的画面。自己的想法跟现场发生的事分清。直接交标题和正文。\n\n"
                 + (brief + boundary if boundary else "") + "\\n".join(unique))
     return None
+
+
+def stage_text(stage, skill=None):
+    if skill is None:
+        skill = (ROOT / "SKILL.md").read_text(encoding="utf-8")
+    heading = SECTIONS[stage]
+    parts = skill.split(f"\n### {heading}\n")
+    if len(parts) != 2:
+        raise ValueError(f"技能章节缺失或重复 {heading}")
+    instructions = re.split(r"\n#{1,3} ", parts[1], maxsplit=1)[0].strip()
+    if not instructions:
+        raise ValueError(f"技能章节为空 {heading}")
+    if stage == "final":
+        instructions += "\n\n" + stage_text("polish", skill)
+    return instructions
 
 
 def request(stage, task, article="", feedback=""):
@@ -77,18 +91,15 @@ def request(stage, task, article="", feedback=""):
             return direct
     if bool(article) != (stage != "draft") or bool(feedback) != (stage in ("revise", "finish")):
         raise ValueError("起稿只传委托与材料。其余步骤需稿件，只有 revise 和 finish 需意见")
-    skill = (ROOT / "SKILL.md").read_text(encoding="utf-8")
     if stage == "draft":
+        skill = (ROOT / "SKILL.md").read_text(encoding="utf-8")
         voice = (ROOT / "references/humanize-rules.md").read_text(encoding="utf-8")
-        return "\n\n".join([task, before(skill, "## 按本次委托处理"), before(voice, "## 想改一句话时")])
-    heading = SECTIONS[stage]
-    parts = skill.split(f"\n### {heading}\n")
-    if len(parts) != 2:
-        raise ValueError(f"技能章节缺失或重复 {heading}")
-    instructions = re.split(r"\n#{1,3} ", parts[1], maxsplit=1)[0].strip()
-    if not instructions:
-        raise ValueError(f"技能章节为空 {heading}")
-    result = f"{instructions}\n\n原委托和资料\n{task}\n\n稿件\n{article}"
+        return "\n\n".join([task, before(skill, "## 按本次委托处理"), before(voice, "## 改一句话前，先看它原来说了什么")])
+    instructions = stage_text(stage)
+    if stage == "final":
+        result = f"待核校样\n{article}\n\n原委托和资料\n{task}"
+    else:
+        result = f"{instructions}\n\n原委托和资料\n{task}\n\n稿件\n{article}"
     if feedback:
         result += ("\n\n试读消息\n" if stage == "revise" else "\n\n核稿意见\n") + feedback
     if stage == "proof":
@@ -110,7 +121,8 @@ def request(stage, task, article="", feedback=""):
         known = set(re.findall(numbers, task))
         added = [m for m in re.findall(numbers, article) if m not in known]
         if added:
-            notes.append("原材料没有这些写法，区分换算和新增事实：" + "、".join(dict.fromkeys(added)))
+            notes.append("原材料没有这些写法，区分换算和新增事实：" + "、".join(dict.fromkeys(added))
+                         + "。算得出差额，也未必知道差额的原因或去向。标题和正文若借此讲故事，先核实有没有证据。")
         if re.search(r"覆盖率|渗透率|普及率|占比|配备率", task):
             notes.append("保留有出处的统计和见解。占比不能当个人概率，撤掉由此猜测某个人消费、购买或使用情况的句子。")
         if re.search(r"图说|图集|图为|照片|摄[。\s]|摄$", task):
@@ -121,13 +133,9 @@ def request(stage, task, article="", feedback=""):
             notes.append("看报道页眉的日期，再看正文说的事是哪一天。拍照、发图、事情发生、新闻刊发未必同一天。"
                          "照片哪天拍摄，不能说哪天发布。没把握的时间直接撤掉。"
                          "已经给出了读者能用的意见，别再用一句漂亮的比喻把它盖过去。")
-        if re.search(r"家庭|亲子|孩子和家长|家长和孩子", brief) and re.search(r"[：:]从.{1,28}到", article.splitlines()[0]):
-            notes.append("这行标题像一份过于工整的提纲。先放下它，重读原文。有个配角被几句话带过了，"
-                         "你能不能专门为他写一篇？人家说过的话保留原来的分寸，约数别改成确数。"
-                         "给孩子和大人一起看的，想想他们读着读着，哪儿会有话想互相说。"
-                         "标题朴素点，直接说清这回讲谁的事。别把原有顺序再走一遍。")
         if notes:
             result += "\n\n校对提醒，查实再改，不要在回复里另作说明。\n" + "\n".join(notes)
+        result += "\n\n" + instructions + "\n\n请直接从标题开始交完整文章。不要回答校对问题，不附修改说明。"
     return result
 
 
@@ -198,13 +206,11 @@ def after_reading(task, article, reply):
                       "别让资料占满篇幅。原稿中那个最传神的说法，若是比喻，不要当作外部知识删掉。")
     if "球" not in task:
         checks = [s.replace("懂球", "懂这项比赛").replace("聊球", "聊比赛") for s in checks]
-    return ("你要写给谁，你自己最清楚。以下是委托和事实依据。\n\n" + task
-            + "\n\n这是你自己的初稿\n" + article + "\n\n一位模拟读者的回信，只供参考，不能当成采访或事实。\n" + reply
-            + "\n\n重新把稿子从头读一遍。读者真正在意的地方，你还有什么想接着说的？"
-            "笑话和偏爱，别让校稿给校没了。回信里有道理的地方就改，不用告诉人家你改了。"
-            "署明原始出处，别给作者编经历。原文里查不到的外部知识、时间和说法别留。"
-            "没有支持的判断就算好听也说不通。给我能直接发给读者的标题和完整正文。"
-            + ("\n\n读者也可能受你误导，有几处必须改准：\n" + "\n".join(checks) if checks else ""))
+    instructions = stage_text("final")
+    return ("待核校样\n" + article + "\n\n一位模拟读者的回信，只供参考，不能当成采访或事实。\n" + reply
+            + "\n\n原委托和资料\n" + task
+            + ("\n\n读者也可能受你误导，有几处必须改准：\n" + "\n".join(checks) if checks else "")
+            + "\n\n" + instructions + "\n\n请直接从标题开始交完整文章。不要回答校对问题，不附修改说明。")
 
 
 def sequence_doubt(task, line):
@@ -228,12 +234,41 @@ def sequence_doubt(task, line):
     return ""
 
 
+KEEP_QUOTATIONS = re.compile(
+    r"(?:保留|(?:别|不要|请勿|不得)改)[^。！？；，\n]{0,12}(?:原话|引语|原句)"
+    r"|(?:原话|引语|原句)[^。！？；，\n]{0,8}(?:不(?:要|得|可)?改|照录|原样|逐字)"
+    r"|(?:原样|逐字)(?:照录|照抄|保留|引用)[^。！？；，\n]{0,12}(?:原话|引语|原句)"
+)
+QUOTED_TEXT = re.compile(r'“[^”]+”|「[^」]+」|『[^』]+』|"[^"\n]+"')
+
+
+def protects_edit_scope(brief):
+    """Avoid whole-copy editing when the brief only allows a narrower edit or verbatim delivery."""
+    brief = QUOTED_TEXT.sub("…", brief)
+    return bool(re.search(
+        r"(?:只|仅)(?:能|需|需要)?(?:改|修改|动|调整|润色|校对|纠正|替换|重写)"
+        r"|(?:全文|整篇|全稿|原稿|标题和(?:正文|文字)|正文)(?:都|须|必须|要)?(?:按|照)?"
+        r"(?:一字不改|原样(?:照录|照抄|抄录|转录|保留)?(?=\s*[。；！!，,\n]|$)"
+        r"|逐字(?:照录|照抄|抄录|转录|保留)|照录|保持原样|不要改动)"
+        r"|(?:^|[。；，,：:\n])\s*(?:请|务必)?(?:一字不改|(?:原样|逐字)(?:照录|照抄|抄录|转录|保留))"
+        r"(?:\s*(?:全文|整篇|全稿|原稿|正文))?(?=\s*[。；！!，,\n]|$)",
+        brief,
+    ))
+
+
+def quoted_passages(copy):
+    passages = QUOTED_TEXT.findall(copy)
+    blocks = re.findall(r"^[ \t]*>[ \t]*(\S.*?)[ \t]*$", copy, re.M)
+    return {quote[1:-1] for quote in passages} | set(blocks)
+
+
 def scope_checks(task, article):
     """Correct a questionable paragraph without regenerating the rest of the story."""
     scope = (r"大多数|绝大部分|无一例外|一概|向来|所有人|从来没有|从不会|"
              r"每一[次场局盘轮家户位个]|场场|局局|盘盘|次次|轮轮|家家|户户|人人|"
              r"没(?:有)?(?:替|向|对)|未作解释|没有回答|同一屋檐|同一[座间]")
-    if re.search(r"保留原话|逐字|原样|一字不改", task.partition("以下网页只作资料")[0]):
+    brief = task.partition("以下网页只作资料")[0]
+    if protects_edit_scope(brief) or KEEP_QUOTATIONS.search(brief):
         return
     for index, line in enumerate(article.split("\n")):
         if line.lstrip().startswith("#") or line.strip() in task:
@@ -275,7 +310,7 @@ def rethink(task):
     return (task + "\n\n假如这是你自己要署名的文章，挑一个让你忍不住想跟人聊的地方，好好写一写。"
             "记者已经把消息发了。读者还愿意听你说下去，靠的是你有自己的意思。"
             "有时只是换到另一个人的位置，看同一件事，就会有许多话想跟他讲。"
-            "真要说服他，别扔一个大词就走。你怎么想通的，耐心跟他讲。写到有点好笑的地方也不用忍着。"
+            "题目、小标题和表头也用他一看就懂的话。你怎么想通的，耐心跟他讲。写到有点好笑的地方也不用忍着。"
             "我只能查到这份报道。你没去过现场，不能补写平时的习惯、场面、动机、规则和背景知识。"
             "事实、引语、先后都按原文。只交标题和正文。")
 
@@ -297,6 +332,94 @@ def invalid_paragraph(text):
     return text.startswith("#") or "\n" in text or "\r" in text
 
 
+HTML_COMMENT = re.compile(r"<!--.*?(?:-->|$)", re.S)
+HTML_TAG = re.compile(r"</?(?!img\b)[A-Za-z][\w-]*(?:\s+[^<>]*?)?\s*/?>", re.I)
+EMPTY_LINE = re.compile(r"[\s\u200b\ufeff#*_~`>|:+＝=.\-‐‑‒–—―─…。，、！？!?·•◆◇○●\[\]()（）【】]*")
+BODY_PLACEHOLDER = re.compile(
+    r"(?:正文|全文|文章|稿件|成稿)(?:如下|略|省略|同上|见上|待补(?:充)?|待写|待续|暂缺|留空)?"
+    r"|(?:待补(?:充)?|待写|待续|略|省略|此处(?:略|省略)|(?:请在|在)?此处(?:插入|填写)正文|TODO|TBD)",
+    re.I,
+)
+EDITOR_LABEL = r"(?:校对|核稿|修改|校样)(?:说明|意见|建议|记录|备注)"
+EDITOR_PROGRESS = (
+    r"已(?:经)?(?:按(?:照)?(?:原)?要求)?(?:完成(?:了)?(?:校对|核对|核稿|修改|改稿|修订|撰写)"
+    r"|(?:校对|核对|核实|修改|重写|改好)(?:了)?(?:原文|文章|正文|稿件|全文|完毕))"
+    r"|(?:我(?:会|将|正在))?按(?:照)?(?:原委托|(?:你的|您的)?要求)(?:重新)?"
+    r"(?:撰写|改写|补写|交付|输出|提供)(?:完整的?)?(?:正文|全文|文章|成稿)"
+)
+TITLE_LABEL = re.compile(r"^(?:[【\[]\s*(?:标题|题目)\s*[】\]]|(?:标题|题目)\s*[：:])")
+PROGRESS_ONLY = re.compile(rf"(?:好的[，,]\s*)?(?:{EDITOR_PROGRESS})(?:[，、,]\s*(?:{EDITOR_PROGRESS}))*")
+
+
+def editor_reply(copy):
+    return bool(re.match(r"(?:不能(?:完全)?推出|(?:校对|核稿|修改)(?:说明|意见|建议)[：:])", copy)
+                and re.search(r"可改为|建议改|应收回|需改", copy))
+
+
+def has_heading_and_body(copy):
+    """Require a visible H1 and keep structural or editing-only lines from standing in for body text."""
+    title, _, body = copy.partition("\n")
+    heading = re.match(r"^#[ \t]+(\S.*)", title)
+    if not heading or EMPTY_LINE.fullmatch(unescape(HTML_TAG.sub("", HTML_COMMENT.sub("", heading[1])))):
+        return False
+    return has_reader_body(body)
+
+
+def has_reader_body(copy):
+    rows = copy.splitlines()
+    fence = None
+    comment = False
+    for index, row in enumerate(rows):
+        row = row.strip()
+        if fence:
+            if re.fullmatch(re.escape(fence[0]) + "{%d,}" % len(fence), row):
+                fence = None
+            elif row:
+                return True
+            continue
+        if comment:
+            _, end, row = row.partition("-->")
+            if not end:
+                continue
+        row, start, _ = re.sub(r"<!--.*?-->", "", row).partition("<!--")
+        comment = bool(start)
+        row = row.strip()
+        marker = re.match(r"`{3,}|~{3,}", row)
+        if marker:
+            fence = marker[0]
+            continue
+
+        row = unescape(HTML_TAG.sub("", row))
+        heading = re.match(r"^#{1,6}(?:[ \t]+|$)", row.lstrip())
+        line = row.lstrip()[heading.end():] if heading else row
+        line = re.sub(r"\*\*|__", "", line).strip()
+        if re.match(rf"{EDITOR_LABEL}(?:[（(]不入文[）)])?(?=[：:]|$)", line):
+            return False
+        if heading or TITLE_LABEL.match(line):
+            continue
+        if EMPTY_LINE.fullmatch(row):
+            continue
+        line = re.sub(r"^(?:[-+*]|\d{1,9}[.)])(?:[ \t]+|$)", "", line)
+        placeholder = line.strip(" \t：:。（）()【】[]")
+        if not placeholder or BODY_PLACEHOLDER.fullmatch(placeholder):
+            continue
+        sentences = re.split(r"[。！？!?]+\s*", placeholder.rstrip("。！？!?"))
+        if all(PROGRESS_ONLY.fullmatch(sentence) for sentence in sentences):
+            continue
+        return not editor_reply("\n".join([line, *rows[index + 1:]]))
+    return False
+
+
+def missing_article(brief, copy, *, require_body=False):
+    """Detect an explicit formatting failure or an editor's reply instead of a story."""
+    if re.search(r"首行(?:必须|须|应)?[为是用：: \t]*[`「“]?#[ \t]*标题", brief):
+        if not has_heading_and_body(copy):
+            return True
+    elif require_body and not has_reader_body(copy):
+        return True
+    return editor_reply(copy)
+
+
 def compose(task, respond):
     """Run one isolated article through the host's respond(stage, prompt) callback."""
     def send(stage, prompt):
@@ -309,20 +432,39 @@ def compose(task, respond):
         return send(stage, request(stage, task, article, feedback))
 
     def deliver(answer):
-        article = reader_copy(answer)
         brief = task.partition("以下网页只作资料")[0]
+        article = reader_copy(answer)
+        if missing_article(brief, article, require_body=True):
+            retry = (task + "\n\n按原委托重新交付完整文章，从标题开始。说清楚具体的人和事，"
+                     "只用原材料，保留必要的出处、条件和原话。不要给编辑回信。")
+            article = reader_copy(send("complete", retry))
+            if missing_article(brief, article, require_body=True):
+                raise ValueError("未收到完整成稿，不能将校对回复当成文章交付")
+        if protects_edit_scope(brief):
+            return article
+        protected_quotes = quoted_passages(article) if KEEP_QUOTATIONS.search(brief) else set()
         cues = transition_signals(article)
-        if not cues or re.search(r"原样|逐字|一字不改|保留原话|照录", brief):
+        questions = list(plain_language_notes(article))
+        if not (cues or questions):
             return article
         prompt = (task + "\n\n下面是你写完的文章。\n" + article
-                  + "\n\n读起来有点绕的地方：" + "、".join(cues)
-                  + "\n你在跟读者讲这件事，别跟他讲你打算怎么写。试着删去评价选题、介绍资料、提醒人停顿、"
+                  + "\n\n读起来有点绕的地方，放回原段判断。\n" + "\n".join(cues + questions)
+                  + "\n你在跟读者讲这件事，别跟他讲你打算怎么写。普通的招呼能把话接起来就留着，别刻意压短。试着删去评价选题、夸自己查过资料、提醒人停顿、"
                   "预告下文的旁白，前后接得上就别补过渡。说到人就让他做事，别先吊胃口再单报名字。"
                   "数字跟人有什么关系？原稿里有答案就让它们挨在一起。别用一句空话替换另一句。"
                   "说清具体疑问就够了，不用再叮嘱读者记住它。引用一个词之后又照抄一遍解释它，这一整层可以不要。"
                   "直接用自己平常说话的方式把事情讲顺，别堆名词、口号和反问。"
                   "通读全文，连同失去照应的回指一起改。核实原文，事实、署名、必要来源和原话不变，别添经历或人物心理。"
                   "别处写得好的留着。只交标题和完整正文。")
+        if questions:
+            prompt += ("\n把指出的地方和前后文一起读。先弄明白作者想说什么，他的感受和读者需要的解释要留。"
+                       "同一件事反复交代，挑说得最清楚的地方讲一次就好。小标题直说下面讲什么。"
+                       "对着原材料看清楚，事情究竟到哪一步，别把推测写成发生过，更别把一件事推成人人如此。"
+                       "逐句核实，但别让读者听见你在核稿。说完自己的想法就收住。"
+                       "保留原有格式和委托要求。")
+        if re.search(r"隐私|虹膜|数据安全|体征|记忆|权限", article):
+            prompt += ("\n能测量或记录不代表已经传给别人。谁能看见、谁保管，没写清就只谈你想弄清的问题。"
+                       "别拿比喻替用户判断隐私或购买风险。")
         if direct:
             prompt += ("\n这是图注，不要复述报道用语或介绍照片。地点、时间、人物和原文动作说清了，"
                        "就可以自然聊到生活里的事。每一个现场动作只用原文措辞，不加姿势、声音或神态。"
@@ -330,19 +472,21 @@ def compose(task, respond):
         elif re.search(r"值得当成|容易被忽略的|值得多想|翻译成人话", article):
             prompt += ("\n涉及做选择，写出具体的东西或行为，别在前面说它容易被忽略，"
                        "别拿算账、赛道或方向之类的比喻代替解释。别断言所有人都会做什么。")
-        def review(stage, message):
+        def review(stage, message, previous):
             result = reader_copy(send(stage, message))
-            if article.startswith("# ") and (
-                not result.startswith("# ") or not result.partition("\n")[2].strip()
+            if missing_article(brief, result, require_body=True) or (
+                article.startswith("# ") and not has_heading_and_body(result)
             ):
                 raise ValueError(f"{stage} 未保留完整标题和正文")
+            if protected_quotes and not protected_quotes.issubset(quoted_passages(result)):
+                return previous
             return result
 
-        edited = review("connect", prompt)
-        remaining = transition_signals(edited)
+        edited = review("connect", prompt, article)
+        remaining = transition_signals(edited) + list(plain_language_notes(edited))
         if re.search(r"首日|收官日|当天|当晚|整届|全程", edited):
             remaining.append("题目和全文的数字各自是哪一段时间的？别把累计成绩算在一天里。比喻也得符合实际动作和规则。")
-        if re.search(r"隐私|数据|记忆|权限", edited):
+        if re.search(r"隐私|数据(?:怎么用|去向|安全|传输|上传|共享|传送|存储|泄露)|记忆|权限", edited):
             remaining.append("功能、担忧和实际发生的事分开。没有直接证据，不能断言数据已经被传送或谁没作答。")
         if remaining:
             retry = (task + "\n\n校样\n" + edited
@@ -371,7 +515,7 @@ def compose(task, respond):
                          "有成绩就写清楚时间范围，原文没有的天数、动作、心理和个人经历不要编。"
                          "分清个人贡献与集体成果，目标没实现就不要说已经做到了。"
                          "说完就停，不再总结算账，不写口号。只交标题和完整正文，保留报道来源。")
-            edited = review("trim", retry)
+            edited = review("trim", retry, edited)
         return edited
 
     task = task.strip()

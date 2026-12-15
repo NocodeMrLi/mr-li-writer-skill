@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 
 try:
-    from reader_text import process_leaks, prose_only, transition_signals
+    from reader_text import plain_language_notes, process_leaks, prose_only, table_header, transition_signals
     from source_governance import (
         compile_named_source_regex,
         has_commercial_source_exposure,
@@ -16,7 +16,7 @@ try:
         source_role_names,
     )
 except ImportError:
-    from scripts.reader_text import process_leaks, prose_only, transition_signals
+    from scripts.reader_text import plain_language_notes, process_leaks, prose_only, table_header, transition_signals
     from scripts.source_governance import (
         compile_named_source_regex,
         has_commercial_source_exposure,
@@ -154,13 +154,18 @@ HIGH_RISK_MODES = {
     "research-explainer",
 }
 
-XHS_MODULE_PATTERNS = (
-    r"适合(谁|人群|你)",
-    r"不适合(谁|人群|你)",
-    r"避坑",
-    r"判断标准",
-    r"可收藏|收藏清单|建议收藏",
+EXPERIENCE_PATTERN = re.compile(r"我\s*(?:亲自|亲身|翻了[一二两三四五六七八九十百0-9]+份|(?:实地)?采访[过了])")
+EXPERIENCE_INLINE = re.compile(r"`[^`]*`|“[^”]*”|「[^」]*」|\]\(https?://[^)]+\)")
+DIRECT_DENIAL = re.compile(
+    r"(?:并未|并没有|没(?:有)?|不曾|未曾|从未)(?:"
+    r"(?:去|到|见|参加|参与|采访|经历|体验|用|试)过(?!错|晚|早|迟|少)"
+    r"|(?:去(?:现场|那里|这里)?|到场|在场|出席|参与|采访)$)"
 )
+FUTURE_TIME = re.compile(
+    r"(?:^|[，,；;：:])\s*(?:明天|明早|明晚|后天|下周|下星期|下个月|下月|明年)"
+    r"(?:早上|上午|下午|晚上)?[，,]?\s*$"
+)
+PAST_ASPECT = re.compile(r"曾|已经|了(?!解)|过(?!去|来|程|于|后)")
 
 XHS_LONGFORM_PATTERNS = (
     r"本文将从",
@@ -184,7 +189,7 @@ def parse_args():
     parser.add_argument("--mode", default="research-explainer", help="内容模式")
     parser.add_argument("--compare-source", type=Path, help="对照 UTF-8 素材摘出新增数字和部分需复核的说法，不判真伪")
     parser.add_argument("--flow-pass", action="store_true", help="略去小标题，连读相邻两段的末句与首句，不打分")
-    parser.add_argument("--reading-pass", action="store_true", help="摘读小标题和部分比较、条件句，不改变检查结果")
+    parser.add_argument("--reading-pass", action="store_true", help="摘读小标题、加粗行、表头和部分比较、条件句，不改变检查结果")
     parser.add_argument("--platform", default="", help="发布平台，如 公众号/知乎/小红书/官网/网页/个人博客")
     parser.add_argument("--genre", default="", help="文章体裁，如 relationship-life/policy-industry/product-tool")
     parser.add_argument(
@@ -198,6 +203,7 @@ def parse_args():
     parser.add_argument("--compare-with", action="append", default=[], type=Path,
                         help="对照同题稿的开头和收尾，可多次指定，仅提示")
     parser.add_argument("--task-state", default="", help="可选任务状态 JSON，用于按来源角色拦截不可显名机构")
+    parser.add_argument("--experience-evidence", type=Path, help="UTF-8 作者原话凭据，每行一条完整原句")
     parser.add_argument(
         "--require-sources",
         action="store_true",
@@ -286,7 +292,8 @@ def reading_pass(text):
     """Show excerpts in reading order without adding warnings or rewriting the file."""
     visible = prose_only(text, keep_headings=True, keep_inline=True, skip_references=True)
     signal = re.compile(r"\d|分之|[一二三四五六七八九十两]倍|如果|要是|假如|只要|除非|超过|相比|建议")
-    for line in visible.splitlines():
+    rows = visible.splitlines()
+    for index, line in enumerate(rows):
         line = line.strip()
         if line.startswith("#"):
             if re.match(r"#{2,6}\s+", line):
@@ -294,6 +301,9 @@ def reading_pass(text):
             continue
         line = re.sub(r"\[([^\]]*)\]\([^)]+\)", r"\1", line)
         line = re.sub(r"`[^`]*`|https?://\S+", "…", line)
+        if re.fullmatch(r"(\*\*|__).+?\1", line) or table_header(rows, index):
+            yield line
+            continue
         for sentence in re.split(r"(?<=[。！？])(?!”|」)", line):
             if signal.search(sentence):
                 yield sentence.strip()
@@ -422,12 +432,58 @@ def explainer_notes(text, prose):
         yield "收尾可能带有写稿提示。试读去掉提示后的末段，保留有用的判断和作者原话。"
 
 
+def load_experience_evidence(evidence_path, article_path):
+    if not evidence_path.is_file() or evidence_path.samefile(article_path):
+        raise ValueError
+    text = evidence_path.read_text(encoding="utf-8-sig")
+    if not text.strip() or "\0" in text:
+        raise ValueError
+    return {line.strip() for line in text.splitlines() if line.strip()}
+
+
+def asserts_experience(sentence, match):
+    # The explicit past-tense markers need a source even near a future time reference.
+    if not match.group().endswith(("亲自", "亲身")):
+        return True
+    following = re.split(r"[，,；;：:。！？!?]", sentence[match.end():], maxsplit=1)[0].strip()
+    if DIRECT_DENIAL.match(following):
+        return False
+    future = FUTURE_TIME.search(sentence[:match.start()]) or re.match(r"将会|打算|计划|准备(?:去|再)", following)
+    return not (following and future and not PAST_ASPECT.search(following))
+
+
+def unverified_experience_count(text, evidence):
+    visible = prose_only(text, keep_headings=True, keep_inline=True, boundary="\n")
+    visible = re.sub(r"(?m)^[ \t]*(?:#{1,6}|[-+*]|\d+[.)])[ \t]+([^\n]*)", r"\n\1\n", visible)
+    count = 0
+    for paragraph in re.split(r"\n\s*\n", visible):
+        original = " ".join(line.strip() for line in paragraph.splitlines())
+        original = re.sub(r"(\*\*|__)(.+?)\1", r"\2", original)
+        # Mask quotes and code for detection without dropping their text from a source match.
+        scan = EXPERIENCE_INLINE.sub(lambda match: " " * len(match[0]), original)
+        for span in re.finditer(r"[^。！？!?]+[。！？!?]*", scan):
+            sentence = span[0]
+            if original[span.start():span.end()].strip() not in evidence and any(
+                asserts_experience(sentence, match) for match in EXPERIENCE_PATTERN.finditer(sentence)
+            ):
+                count += 1
+    return count
+
+
 def main():
     args = parse_args()
     path = Path(args.markdown)
     if not path.is_file():
         print("[错误] 文件不存在: %s" % path, file=sys.stderr)
         return 2
+
+    experience_evidence = set()
+    if args.experience_evidence:
+        try:
+            experience_evidence = load_experience_evidence(args.experience_evidence, path)
+        except (OSError, ValueError):
+            print("[错误] 作者原话凭据须为与正文不同的可读、非空 UTF-8 文本文件。", file=sys.stderr)
+            return 2
 
     text = path.read_text(encoding="utf-8")
     warnings = []
@@ -522,6 +578,7 @@ def main():
         if count:
             warnings.append("发现疑似模板化表达“%s” %d 次。" % (phrase, count))
 
+    warnings.extend(plain_language_notes(text))
     wechat_unspecified = (args.mode == "platform-native" and not args.genre
                           and platform in {"公众号", "微信公众号", "wechat", "gzh"})
     if wechat_unspecified or args.genre in {"product-tool", "policy-industry"} or (
@@ -584,8 +641,9 @@ def main():
         if args.strict_delivery:
             errors.append("严格交付门禁：%s" % message)
 
-    if re.search(r"我亲自|我亲身|我翻了[一二三四五六七八九十0-9]+份|我采访过", prose_only(text, keep_headings=True)):
-        message = "发现可能未经证实的第一人称经历或采访表达，请核对来源。"
+    unverified_experiences = unverified_experience_count(text, experience_evidence)
+    if unverified_experiences:
+        message = "发现 %d 句可能未经证实的第一人称经历或采访表达，请核对作者原话。" % unverified_experiences
         warnings.append(message)
         if args.strict_delivery:
             errors.append("严格交付门禁：%s" % message)
@@ -663,18 +721,12 @@ def main():
             warnings.append("小红书笔记缺少一级标题。")
 
         emoji_hits = len(EMOJI_OR_SYMBOL_PATTERN.findall(text))
-        if emoji_hits < 3:
-            warnings.append("小红书笔记少于 3 个 emoji 或符号化段落提示。")
         if emoji_hits > 18:
             warnings.append("小红书笔记 emoji/符号较多；检查是否满屏表情影响阅读。")
 
         tags = re.findall(r"(?<!\S)#([A-Za-z0-9_\-\u4e00-\u9fff]+)", text)
         if len(tags) < 6 or len(tags) > 10:
             warnings.append("小红书标签数量应为 6-10 个，当前为 %d 个。" % len(tags))
-
-        module_hits = sum(1 for pattern in XHS_MODULE_PATTERNS if re.search(pattern, text))
-        if module_hits < 2:
-            warnings.append("小红书笔记缺少适合谁/不适合谁/避坑/判断标准/可收藏清单中的至少两个模块。")
 
         paragraphs = [p.strip() for p in re.split(r"\n\s*\n", text) if p.strip()]
         body_paragraphs = [p for p in paragraphs if not p.startswith("#") and not p.startswith("标签")]

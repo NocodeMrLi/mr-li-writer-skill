@@ -24,6 +24,12 @@ WECHAT_THEME_ALIASES = {
     "摸鱼票据风": "moyu-ticket",
     "橄榄手记": "olive-journal",
 }
+AUTHOR_EVIDENCE_STEM = re.compile(
+    r"(?:^|[-_.\s])(?:author[-_.\s]+(?:source|evidence|notes?)|experience[-_.\s]+evidence)(?:$|[-_.\s])"
+    r"|^(?:\d+[-_.\s]+)?(?:作者原话(?:凭据|记录)?|作者原文(?:凭据)?|作者经历凭据|亲历凭据)(?:$|[\W_])",
+    re.I,
+)
+FORMAL_SOURCE_FILENAMES = {"article-source.md", "zhihu-source.md", "note-source.txt", "web-source.md"}
 
 
 def first_match(files, predicate):
@@ -39,16 +45,32 @@ def is_web_platform(platform):
     return "官网" in value or "网页" in value or value in {"web", "website"}
 
 
-def find_bundle_roles(directory, platform, layout=False):
-    files = sorted(path for path in directory.iterdir() if path.is_file())
+def formal_source_filename(platform):
+    value = platform.strip().lower()
+    if is_web_platform(value):
+        return "web-source.md"
+    if "知乎" in value or value == "zhihu":
+        return "zhihu-source.md"
+    if "小红书" in value or value in {"xiaohongshu", "xhs"}:
+        return "note-source.txt"
+    return "article-source.md"
+
+
+def find_bundle_roles(directory, platform, layout=False, experience_evidence=None):
+    evidence_path = experience_evidence if experience_evidence and experience_evidence.is_file() else None
+    files = sorted(
+        path for path in directory.iterdir()
+        if path.is_file() and not AUTHOR_EVIDENCE_STEM.search(path.stem)
+        and (evidence_path is None or not path.samefile(evidence_path))
+    )
     markdown = [path for path in files if path.suffix.lower() == ".md"]
-    source_files = [path for path in files if path.suffix.lower() in {".md", ".txt"}]
     html_files = [path for path in files if path.suffix.lower() in {".html", ".htm"}]
 
-    title_strategy = first_match(
+    title_strategy = first_match(markdown, lambda path: path.name.lower() == "title-strategy.md") or first_match(
         markdown,
         lambda path: "标题策略" in path.stem or "title-strategy" in path.stem.lower(),
     )
+    source_files = [path for path in files if path != title_strategy and path.suffix.lower() in {".md", ".txt"}]
     source_names = {
         "正文",
         "文章原文",
@@ -59,18 +81,14 @@ def find_bundle_roles(directory, platform, layout=False):
         "note-source",
         "note",
     }
-    platform_source = first_match(
-        source_files,
-        lambda path: (
-            path != title_strategy
-            and (
-                path.stem.lower() in source_names
-                or "正文" in path.stem
-                or "原文" in path.stem
-                or "笔记" in path.stem
-                or "source" in path.stem.lower()
-            )
-        ),
+    expected = formal_source_filename(platform)
+    platform_source = (
+        first_match(source_files, lambda path: path.name.lower() == expected)
+        or first_match(source_files, lambda path: path.name.lower() in FORMAL_SOURCE_FILENAMES)
+        or first_match(source_files, lambda path: path.stem.lower() in source_names)
+        or first_match(source_files, lambda path: any(
+            word in path.stem.lower() for word in ("正文", "原文", "笔记", "source")
+        ))
     )
 
     roles = {
@@ -158,8 +176,8 @@ def validate_wechat_layout(clean_path, preview_path, expected_theme=""):
     return errors
 
 
-def validate_bundle(directory, platform, layout=False, task_state=None):
-    roles, needs_layout = find_bundle_roles(directory, platform, layout=layout)
+def validate_bundle(directory, platform, layout=False, task_state=None, experience_evidence=None):
+    roles, needs_layout = find_bundle_roles(directory, platform, layout=layout, experience_evidence=experience_evidence)
     errors = []
     for role, path in roles.items():
         if path is None:
@@ -361,7 +379,7 @@ def task_requires_sources(state):
     )
 
 
-def validate_content_quality(source, platform, task_state):
+def validate_content_quality(source, platform, task_state, experience_evidence=None):
     state = load_task_state(task_state)
     command = [
         sys.executable,
@@ -373,6 +391,8 @@ def validate_content_quality(source, platform, task_state):
         "--task-state",
         task_state,
     ]
+    if experience_evidence is not None:
+        command.extend(["--experience-evidence", str(experience_evidence)])
     for state_key, option in (
         ("mode", "--mode"),
         ("genre", "--genre"),
@@ -399,6 +419,7 @@ def main():
         help="本次包含排版交付；除公众号外，启用后要求排版 HTML 和复制预览 HTML",
     )
     parser.add_argument("--task-state", default="", help="任务状态 JSON；交付前必须通过必问项/恢复任务门禁")
+    parser.add_argument("--experience-evidence", type=pathlib.Path, help="仅供正文校验的 UTF-8 作者原话凭据")
     parser.add_argument(
         "--attachment-receipt",
         default="",
@@ -421,6 +442,7 @@ def main():
         args.platform,
         layout=args.layout,
         task_state=state,
+        experience_evidence=args.experience_evidence,
     )
     mode = "排版交付" if needs_layout else "原生内容交付"
     print("%s交付校验（%s）: %s" % (args.platform, mode, directory))
@@ -432,7 +454,7 @@ def main():
         return 1
 
     source = roles.get("平台原生正文")
-    quality_rc = validate_content_quality(source, args.platform, args.task_state)
+    quality_rc = validate_content_quality(source, args.platform, args.task_state, args.experience_evidence)
     if quality_rc != 0:
         print("[错误] 正文质量门禁未通过；请修复阻断项后重新校验。")
         return 1
