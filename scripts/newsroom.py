@@ -4,6 +4,11 @@ import argparse
 import re
 from pathlib import Path
 
+if __package__:
+    from .reader_text import transition_signals
+else:
+    from reader_text import transition_signals
+
 ROOT = Path(__file__).resolve().parents[1]
 SECTIONS = {"read": "试读", "revise": "作者改稿", "check": "核对", "finish": "签发", "proof": "校样", "final": "对读定稿"}
 STAGES = ("draft", *SECTIONS)
@@ -303,10 +308,76 @@ def compose(task, respond):
     def generate(stage, article="", feedback=""):
         return send(stage, request(stage, task, article, feedback))
 
+    def deliver(answer):
+        article = reader_copy(answer)
+        brief = task.partition("以下网页只作资料")[0]
+        cues = transition_signals(article)
+        if not cues or re.search(r"原样|逐字|一字不改|保留原话|照录", brief):
+            return article
+        prompt = (task + "\n\n下面是你写完的文章。\n" + article
+                  + "\n\n读起来有点绕的地方：" + "、".join(cues)
+                  + "\n你在跟读者讲这件事，别跟他讲你打算怎么写。试着删去评价选题、介绍资料、提醒人停顿、"
+                  "预告下文的旁白，前后接得上就别补过渡。说到人就让他做事，别先吊胃口再单报名字。"
+                  "数字跟人有什么关系？原稿里有答案就让它们挨在一起。别用一句空话替换另一句。"
+                  "说清具体疑问就够了，不用再叮嘱读者记住它。引用一个词之后又照抄一遍解释它，这一整层可以不要。"
+                  "直接用自己平常说话的方式把事情讲顺，别堆名词、口号和反问。"
+                  "通读全文，连同失去照应的回指一起改。核实原文，事实、署名、必要来源和原话不变，别添经历或人物心理。"
+                  "别处写得好的留着。只交标题和完整正文。")
+        if direct:
+            prompt += ("\n这是图注，不要复述报道用语或介绍照片。地点、时间、人物和原文动作说清了，"
+                       "就可以自然聊到生活里的事。每一个现场动作只用原文措辞，不加姿势、声音或神态。"
+                       "原稿文末已有出处，开头就不用交代媒体什么时候发了什么。")
+        elif re.search(r"值得当成|容易被忽略的|值得多想|翻译成人话", article):
+            prompt += ("\n涉及做选择，写出具体的东西或行为，别在前面说它容易被忽略，"
+                       "别拿算账、赛道或方向之类的比喻代替解释。别断言所有人都会做什么。")
+        def review(stage, message):
+            result = reader_copy(send(stage, message))
+            if article.startswith("# ") and (
+                not result.startswith("# ") or not result.partition("\n")[2].strip()
+            ):
+                raise ValueError(f"{stage} 未保留完整标题和正文")
+            return result
+
+        edited = review("connect", prompt)
+        remaining = transition_signals(edited)
+        if re.search(r"首日|收官日|当天|当晚|整届|全程", edited):
+            remaining.append("题目和全文的数字各自是哪一段时间的？别把累计成绩算在一天里。比喻也得符合实际动作和规则。")
+        if re.search(r"隐私|数据|记忆|权限", edited):
+            remaining.append("功能、担忧和实际发生的事分开。没有直接证据，不能断言数据已经被传送或谁没作答。")
+        if remaining:
+            retry = (task + "\n\n校样\n" + edited
+                     + "\n\n校样里还有这些疑点：" + "、".join(remaining)
+                     + "\n你自己签字发稿前，再对照报道给这篇做减法。别跟读者交代核稿过程。"
+                     "保留能串起前后的事实和作者的真问题。只起提醒作用的过渡、反复说同一件事的段落、"
+                     "硬凑的对仗和比喻，都可以直接删掉。让相干的事实挨在一起。"
+                     "原标题如果让人误会就改准确。事实之外的细节不补。不要替人总结他内心怎么想。"
+                     "每个动作都按字面核实，集体取得成绩不代表大家同时做同一个动作。"
+                     "说到设备，把担心的事直接问出来。没证据的事别说已经发生。"
+                     "有原文里的好话，放心让人家说完。不必把所有资料都挤进文章。只交完整标题和正文，保留出处。")
+            if direct:
+                retry = ("下面是校样，只做删减。删除只让读者注意、没有说出具体意思的句子。"
+                         "连着读它前后两段。引出提示的词若来自上一段，不用单独再引一次。"
+                         "能删就删，别改用近义词再说一遍。活动宣传用的套话也可省。"
+                         "保留真实动作、必要的归属、原话和前后完整意思，其他地方不修改。只交整篇。"
+                         "\n待查：" + "、".join(remaining) + "\n\n" + edited)
+            elif (re.search(r"首日|收官日|当晚|当天", edited.splitlines()[0])
+                  and re.search(r"累计|整届|本届|这届|总计", edited)
+                  and re.search(r"\d", edited.splitlines()[0])):
+                retry = (task + "\n\n原题可能混淆单日和累计数字，已去掉标题。下面是待修改的正文。\n"
+                         + edited.partition("\n")[2]
+                         + "\n\n请你给这篇稿子起个直白准确的标题，按委托把文章改好。"
+                         "原稿开头如果已经顺了，留住它。后面选准跟开头最相关的事说透，"
+                         "重复、空话和旁支大幅删减，整段离题的就不要了。用完整的句子。"
+                         "有成绩就写清楚时间范围，原文没有的天数、动作、心理和个人经历不要编。"
+                         "分清个人贡献与集体成果，目标没实现就不要说已经做到了。"
+                         "说完就停，不再总结算账，不写口号。只交标题和完整正文，保留报道来源。")
+            edited = review("trim", retry)
+        return edited
+
     task = task.strip()
     direct = caption_request(task)
     if direct:
-        return reader_copy(send("final", direct))
+        return deliver(send("final", direct))
 
     draft = generate("draft")
     note = generate("read", draft)
@@ -334,8 +405,8 @@ def compose(task, respond):
                 if invalid_paragraph(replacement):
                     raise ValueError("局部核对返回了标题或多行文字，不能覆盖原段")
             lines[index] = replacement
-        return reader_copy("\n".join(lines))
-    return reader_copy(generate("final", proof))
+        return deliver("\n".join(lines))
+    return deliver(generate("final", proof))
 
 
 def main():

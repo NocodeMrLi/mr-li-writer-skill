@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 
 try:
-    from reader_text import process_leaks, prose_only
+    from reader_text import process_leaks, prose_only, transition_signals
     from source_governance import (
         compile_named_source_regex,
         has_commercial_source_exposure,
@@ -16,7 +16,7 @@ try:
         source_role_names,
     )
 except ImportError:
-    from scripts.reader_text import process_leaks, prose_only
+    from scripts.reader_text import process_leaks, prose_only, transition_signals
     from scripts.source_governance import (
         compile_named_source_regex,
         has_commercial_source_exposure,
@@ -404,6 +404,10 @@ def explainer_notes(text, prose):
             headings.append(title[:36])
     if headings:
         yield "小标题“%s”单看能找到内容吗？可直接点出本节的对象或问题。" % "”、“".join(headings[:3])
+
+    cues = transition_signals(text)
+    if cues:
+        yield "试读时暂时跳过“%s”。上下文已经接得上，就删去报幕。若有具体理由或人物原话，保留原意。" % "”、“".join(cues[:4])
 
     # Keep quoted examples and code out of the passage-level hints.
     body = re.sub(r'"[^"\n]*"', " ", prose)

@@ -417,3 +417,90 @@ class ArticleOwnership(unittest.TestCase):
         self.assertIn("亲历", checks[0][1])
         self.assertIn("后面", checks[0][1])
         self.assertFalse(list(scope_checks(task, "这场球的比分让我意外。")))
+
+
+class ProseConnections(unittest.TestCase):
+    def test_pause_is_not_always_an_editorial_aside(self):
+        from scripts.reader_text import transition_signals
+        for line in ("她在路口停了一下，等我过马路。", "这个跑分值得怀疑，两次用的设备不同。",
+                     "他问：“这条新闻很小，为什么上了头版？”", "> 没有爆点，几句话就讲完了。",
+                     "我在门口停了一会儿。", "先报数字媒体专业。"):
+            self.assertFalse(transition_signals(line), line)
+        for line in ("这条新闻很小。", "没有爆点，几句话就讲完了。",
+                     "数字都值得停一下，但我最想先说的是一个人。",
+                     "这个“十分之一”值得细品。", "我却在“春天”这几个字上停了一会儿。",
+                     "这个跑分值得停一停。", "这笔钱我先按下不表。"):
+            self.assertTrue(transition_signals(line), line)
+
+    def test_both_short_and_long_copy_get_contextual_review(self):
+        from scripts.newsroom import compose
+        for source in ("学校放假。", "利用教室等资源。", "记者 王某 摄\n树下有音乐。\n" * 3):
+            seen = []
+            def reply(stage, prompt):
+                seen.append(stage)
+                if stage == "connect":
+                    self.assertIn("前一句。", prompt)
+                    self.assertIn("下一句。", prompt)
+                    return "# 标题\n\n前一句。下一句。"
+                return "# 标题\n\n前一句。数字值得停一下。下一句。"
+
+            self.assertEqual(compose("写篇文章。以下网页只作资料。\n"+source, reply),
+                             "# 标题\n\n前一句。下一句。")
+            self.assertEqual(seen.count("connect"), 1)
+            self.assertEqual(seen[-1], "connect")
+
+    def test_protected_words_and_empty_review(self):
+        from scripts.newsroom import compose
+        text = "这条新闻很小。"
+        def reply(stage, prompt):
+            return "" if stage == "connect" else text
+        self.assertEqual(compose("逐字保留。以下网页只作资料。"+text, reply), text)
+        with self.assertRaisesRegex(ValueError, "connect"):
+            compose("写一篇。以下网页只作资料。今日开幕。", reply)
+
+    def test_reread_catches_a_synonym_without_looping(self):
+        from scripts.newsroom import compose
+        seen = []
+        def reply(stage, prompt):
+            seen.append(stage)
+            if stage == "connect":
+                return "# 现场\n\n这几个字值得多看一眼。观众停下了脚步。"
+            if stage == "trim":
+                self.assertIn("观众停下了脚步", prompt)
+                return "# 现场\n\n观众停下了脚步。"
+            return "# 现场\n\n这条新闻很小。观众停下了脚步。"
+        self.assertEqual(compose("写一篇。以下网页只作资料。音乐会。", reply),
+                         "# 现场\n\n观众停下了脚步。")
+        self.assertEqual(seen[-2:], ["connect", "trim"])
+        with self.assertRaisesRegex(ValueError, "connect"):
+            compose("写一篇。", lambda k, q: "# 只剩标题" if k == "connect" else reply(k, q))
+
+    def test_reread_preserves_correct_scope_for_remaining_claims(self):
+        from scripts.newsroom import compose
+        for case, check in [("收官日的成绩。", "累计成绩"), ("数据怎么用？", "传送")]:
+            messages = {}
+            def reply(stage, prompt):
+                messages[stage] = prompt
+                if stage == "final":
+                    return "# 标题\n\n先报数字：三次。"
+                return "# 标题\n\n" + case
+
+            compose("写篇文章。以下网页只作资料。公报。", reply)
+            self.assertIn(check, messages["trim"])
+            self.assertIn("公报", messages["trim"])
+
+    def test_daily_headline_and_cumulative_total_rechecked_from_source(self):
+        from scripts.newsroom import compose
+        messages = {}
+        def reply(stage, prompt):
+            messages[stage] = prompt
+            if stage == "final":
+                return "# 原题\n先报数字：累计30人。"
+            if stage == "connect":
+                return "# 首日到场30人\n累计30人。"
+            return "# 展期共30人\n首日5人。"
+
+        task = "写篇文章。以下网页只作资料。首日5人，展期累计30人。"
+        compose(task, reply)
+        self.assertIn(task, messages["trim"])
+        self.assertNotIn("首日到场30人", messages["trim"])

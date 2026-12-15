@@ -57,3 +57,20 @@ def prose_only(text, *, keep_headings=False, keep_inline=False, skip_references=
             line = re.sub(r"`[^`]*`|“[^”]*”|「[^」]*」|\]\(https?://[^)]+\)", " ", line)
         lines.append(line)
     return "\n".join(lines).strip()
+
+
+def transition_signals(text):
+    """Flag editorial asides for a contextual reread. Never remove prose by pattern."""
+    body = re.sub(r'"[^"\n]*"', " ", prose_only(text))
+    pattern = re.compile(
+        r"(?:这|那)(?:条|则|篇)(?:新闻|消息|报道)(?:本身)?(?:很小|不大|很短|没什么爆点)"
+        r"|(?:没(?:有)?(?:什么)?爆点|几句话就(?:能)?(?:讲|说)完了)"
+        r"|(?:先报(?:一下)?(?:数字|数据)|翻译成人话|先看账本)[：:]"
+        r"|(?:这|那)?(?:几个字|句话|一行|一项|一点|一处|一组数)(?:很|也|更)?值得(?:多看一眼|停一下|多想|细品|琢磨)"
+        r"|(?:数字|数据|跑分|成绩|比例|成本|判断|细节|[这那]个\s+|[一二三四五六七八九十百千万]+分之[一二三四五六七八九十]+)"
+        r"\s*(?:都|本身|很|更|也)?值得(?:多|先)?(?:停一停|停一下|停下来|多看一眼|多说两句|记住|细品|琢磨|多想一下)"
+        r"|我(?:却|倒|想)?(?:在|要在)?[^。！？\n]{0,22}(?:几个字上|句话上|段话之间|数字上|这里|多)停(?:了|一下|一停)"
+        r"|我(?:最|更|倒)?想(?:先)?(?:说|聊|讲)的(?:却)?是(?:一个人|一件事|一个数字|一个细节)[。！]"
+        r"|按下不表|数字自己会(?:讲|说话)|(?:把|将)那[^。！？\n]{0,12}按下的[^。！？\n]{1,8}放回来"
+    )
+    return list(dict.fromkeys(m.group().strip() for m in pattern.finditer(body)))
