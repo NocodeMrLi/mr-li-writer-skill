@@ -28,6 +28,148 @@ class VoiceChecks(unittest.TestCase):
                 capture_output=True, text=True, check=False,
             )
 
+    def test_duplicate_heading_after_local_edit(self):
+        result = self.lint("## 如何付款\n\n## 如何付款\n\n正文", "--platform", "公众号")
+        self.assertIn("连续出现了两次", result.stdout)
+        self.assertEqual(result.returncode, 0)
+
+    def test_distinct_sections_and_examples_are_not_duplicate_headings(self):
+        result = self.lint("## 价格\n10元\n## 价格\n20元\n~~~\n## 示例\n## 示例\n~~~\n> ## 引用\n> ## 引用", "--platform", "公众号")
+        self.assertNotIn("连续出现了两次", result.stdout)
+
+    def test_advice_can_use_only_known_numbers_and_still_need_review(self):
+        with tempfile.TemporaryDirectory() as td:
+            source = Path(td) / "source.txt"
+            source.write_text("约300至500字。每份12元。要买八份。预算40元。涨了5%。", encoding="utf-8")
+            result = self.lint("每份12元，用40元就够了。我很认可这句话。", "--compare-source", str(source))
+            self.assertEqual(result.returncode, 0, result.stdout)
+            self.assertIn("请核对这些量", result.stdout)
+            self.assertIn("[对读] 我很认可这句话。", result.stdout)
+            self.assertIn("5%", result.stdout)
+            self.assertNotIn("300", result.stdout)
+
+    def test_source_readback_notices_new_habits_and_editor_asides(self):
+        with tempfile.TemporaryDirectory() as td:
+            source = Path(td) / "source.txt"
+            source.write_text("每月录四期。", encoding="utf-8")
+            r = self.lint("每月录四期。我这种每周跑几趟的人倒不怕。材料没提供。", "--compare-source", str(source))
+            self.assertEqual(r.returncode, 0, r.stdout)
+            self.assertIn("[对读] 我这种每周跑几趟的人倒不怕。", r.stdout)
+            self.assertIn("[对读] 材料没提供。", r.stdout)
+            self.assertNotIn("[对读] 每月录四期。", r.stdout)
+
+    def test_source_readback_flags_new_claims_without_blocking(self):
+        with tempfile.TemporaryDirectory() as td:
+            source = Path(td) / "source.md"
+            source.write_text("我试过。原价 30 元，现在 20 元。", encoding="utf-8")
+            r = self.lint("我试过。原价30元。省了10元。明天保证到账。\n> 没公布 999 元。", "--compare-source", str(source))
+            self.assertEqual(r.returncode, 0, r.stdout)
+            audit = [line for line in r.stdout.splitlines() if line.startswith("[对读]")]
+            self.assertTrue(any("10元" in line for line in audit))
+            self.assertTrue(any("保证到账" in line for line in audit))
+            self.assertFalse(any(t in line for line in audit for t in ("我试过", "30元", "999")))
+
+    def test_source_readback_opposite_actions(self):
+        with tempfile.TemporaryDirectory() as td:
+            source = Path(td) / "source.txt"
+            source.write_text("取消同步会关闭此功能。想恢复，可以重新打开。", encoding="utf-8")
+            r = self.lint("若想继续同步，去设置里关掉就行。\n> 想继续用，就关闭它。", "--compare-source", str(source))
+            self.assertEqual(r.returncode, 0, r.stderr)
+            audit = [line for line in r.stdout.splitlines() if line.startswith("[对读]")]
+            self.assertEqual(len(audit), 1)
+            self.assertIn("操作方向", audit[0])
+            self.assertIn("去设置里关掉", audit[0])
+            self.assertNotIn("关闭它", audit[0])
+            r = self.lint("想恢复，可以重新打开。", "--compare-source", str(source))
+            self.assertNotIn("[对读]", r.stdout)
+
+    def test_count_units_stay_with_the_number(self):
+        with tempfile.TemporaryDirectory() as td:
+            source = Path(td) / "facts.txt"
+            source.write_text("共 2 套、3 件，另有 11 场展览。", encoding="utf-8")
+            r = self.lint("## 两件文物回来了\n\n两套合计三件。\n> 两件文物。\n\n十一次。", "--compare-source", str(source))
+            self.assertEqual(r.returncode, 0, r.stderr)
+            hints = [line for line in r.stdout.splitlines() if line.startswith("[对读]")]
+            self.assertEqual(len(hints), 1, hints)
+            self.assertIn("两件文物回来了", hints[0])
+            self.assertIn("3件", hints[0])
+            self.assertIn("两件", hints[0])
+
+    def test_enumerating_parts_does_not_change_the_total(self):
+        with tempfile.TemporaryDirectory() as td:
+            source = Path(td) / "facts.txt"
+            source.write_text("共2套3件。", encoding="utf-8")
+            r = self.lint("两套文物，一套是甲，另一套是乙。", "--compare-source", str(source))
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertNotIn("连同单位", r.stdout)
+
+    def test_reused_number_can_have_a_different_condition(self):
+        with tempfile.TemporaryDirectory() as td:
+            source = Path(td) / "facts.txt"
+            source.write_text("行程结束之日起180日内申请。专业版额度变为原来的三倍。", encoding="utf-8")
+            result = self.lint("# 购票后180天内申请\n\n换到专业版就能用到现在的三倍。"
+                               "\n> 一定要在买票后180日内完成。", "--compare-source", str(source))
+            self.assertEqual(result.returncode, 0)
+            self.assertIn("从哪天算", result.stdout)
+            self.assertIn("谁和谁比", result.stdout)
+            self.assertNotIn("买票后180日", result.stdout)
+
+    def test_no_invented_payment_or_quota_guarantee(self):
+        with tempfile.TemporaryDirectory() as td:
+            source = Path(td) / "facts.txt"
+            source.write_text("仅会员可以用。价格尚未公布。", encoding="utf-8")
+            result = self.lint("你还得另外按月开通。这个月的用量肯定够。"
+                               "只要是会员就不用多掏钱。", "--compare-source", str(source))
+            self.assertEqual(result.returncode, 0)
+            self.assertIn("另外按月开通", result.stdout)
+            self.assertIn("不用多掏钱", result.stdout)
+            self.assertIn("肯定够", result.stdout)
+
+    def test_excerpt_is_not_the_full_report(self):
+        with tempfile.TemporaryDirectory() as td:
+            source = Path(td) / "facts.txt"
+            source.write_text("题面未给录像。赛事共六枚奖牌。", encoding="utf-8")
+            r = self.lint("这条电讯没细说。报道里没有说票价。可惜这站没有录像可看。\n"
+                          "赛事共六枚奖牌。\n> 报道没提主办方。", "--compare-source", str(source))
+            hints = [line for line in r.stdout.splitlines() if line.startswith("[对读]")]
+            self.assertEqual(len(hints), 3, hints)
+            self.assertTrue(all("原文" in line for line in hints))
+            self.assertNotIn("主办方", str(hints))
+            self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_check_claims_about_prior_writing_only_when_unsourced(self):
+        with tempfile.TemporaryDirectory() as td:
+            source = Path(td) / "notes.txt"
+            source.write_text("上一篇我写过秋天。", encoding="utf-8")
+            r = self.lint("上回我说，春天来了。我不替他编。上一篇我写过秋天。\n> 上次我说过冬天。",
+                          "--compare-source", str(source))
+            hints = [line for line in r.stdout.splitlines() if line.startswith("[对读]")]
+            self.assertEqual(len(hints), 2, hints)
+            self.assertIn("春天", str(hints))
+            self.assertIn("不替他编", str(hints))
+            self.assertNotIn("秋天", str(hints))
+            self.assertNotIn("冬天", str(hints))
+            self.assertEqual(r.returncode, 0)
+
+    def test_source_readback_can_find_omitted_values(self):
+        with tempfile.TemporaryDirectory() as td:
+            source = Path(td) / "source.txt"
+            source.write_text("原价 50 元，现价 38 元，另有 15.5% 服务费。\nhttps://example.org/987", encoding="utf-8")
+            r = self.lint("50元降到38元。", "--compare-source", str(source))
+            self.assertIn("[核数] 素材中的 15.5%", r.stdout)
+            self.assertNotIn("987", r.stdout)
+            self.assertEqual(r.returncode, 0)
+
+    def test_source_readback_needs_readable_material(self):
+        with tempfile.TemporaryDirectory() as td:
+            source = Path(td) / "source.md"
+            for data in (None, b"  ", b"\xff"):
+                if data is not None:
+                    source.write_bytes(data)
+                r = self.lint("平常的一天。", "--compare-source", str(source))
+                self.assertEqual(r.returncode, 2)
+                self.assertIn("对读材料", r.stderr)
+
     def test_technical_subject_is_not_the_writers_workflow(self):
         body = "使用 AI 辅助校对时，先打开检索结果。原始数据由传感器采集。"
         result = self.lint(body)
@@ -69,6 +211,85 @@ class VoiceChecks(unittest.TestCase):
         result = self.lint(text, "--require-sources")
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertNotIn("[警告]", result.stdout)
+
+    def test_explainer_headings_and_advice_are_read_together(self):
+        body = ("## **新花样：这次真不一样**\n\n"
+                "### 优惠和那个“九折”\n\n还有一笔账值得算一算：两份一起买便宜。\n\n"
+                "## 订之前，几个容易踩的坑\n\n"
+                "如果平时不用，折扣对你只是一个数字。\n\n一句话收尾：懂的人都懂。")
+        result = self.lint(body, "--genre", "product-tool")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        for hint in ("新花样", "优惠和那个", "几个容易踩", "小标题", "过渡", "建议", "收尾"):
+            self.assertIn(hint, result.stdout)
+
+    def test_wechat_hints_without_genre_leave_stories_alone(self):
+        body = "## 重头戏：见面了\n\n还有一点值得记下：那天没下雨。"
+        for genre in ("", "relationship-life", "story-profile"):
+            result = self.lint(body, "--platform", "公众号", "--genre", genre)
+            self.assertEqual(result.returncode, 0, result.stdout)
+            for hint in ("小标题", "过渡"):
+                self.assertEqual(hint in result.stdout, not genre, result.stdout)
+
+    def test_flow_pass_reads_across_headings_and_keeps_emotional_repeats(self):
+        text = ("我知道，真的，我知道。\n\n## 回程\n\n你都快到家了。你又折回来了。\n"
+                "\n下次别接我了。\n\n## 参考资料\n出处不摘。")
+        self.assertNotIn("[连读]", self.lint(text).stdout)
+        result = self.lint(text, "--flow-pass")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("我知道，真的，我知道。 → 你都快到家了。", result.stdout)
+        self.assertIn("你又折回来了。 → 下次别接我了。", result.stdout)
+        for snippet in ["回程", "出处不摘", "[警告]"]:
+            self.assertNotIn(snippet, result.stdout)
+
+    def test_flow_pass_keeps_quotes_and_skips_non_prose(self):
+        text = ('阿姨说：“都拿走吧！”\n\n只剩两本。\n\n> 引文\n\n'
+                '~~~\n示例\n~~~\n\n还有[一本](https://example.org)。')
+        result = self.lint(text, "--flow-pass")
+        self.assertIn("阿姨说：“都拿走吧！” → 只剩两本。", result.stdout)
+        for snippet in ["引文", "示例", "https://", "只剩两本。 → 还有"]:
+            self.assertNotIn(snippet, result.stdout)
+
+    def test_flow_pass_handles_one_paragraph_and_wrapped_prose(self):
+        for text in ["", "只有一句。", "没有写完的\n半句话。", "甲。\n乙。"]:
+            self.assertNotIn(" → ", self.lint(text, "--flow-pass").stdout)
+
+    def test_reading_pass_is_opt_in_and_separate_from_warnings(self):
+        body = ("## 费用\n\n昨天还有货。现价是去年的三分之一。今天免邮。\n"
+                "如果买两份，配送费也只收一次。\n> 买三份打 5 折。\n"
+                "```\n价格 333\n```\n## 参考资料\n[2022](https://example.org/a)")
+        self.assertNotIn("摘读", self.lint(body).stdout)
+        result = self.lint(body, "--reading-pass", "--platform", "公众号")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("摘读", result.stdout)
+        self.assertIn("## 费用", result.stdout)
+        self.assertIn("现价是去年的三分之一。", result.stdout)
+        self.assertIn("如果买两份", result.stdout)
+        for part in ("昨天还有货", "今天免邮", "买三份", "333", "2022", "[警告]"):
+            self.assertNotIn(part, result.stdout)
+
+    def test_plain_prose_keeps_real_contrasts_and_connectors(self):
+        text = ("## 套餐价格\n\n值得注意的是，免费版可以导出。\n"
+                "费用看似没变，其实多了运费。\n"
+                "## 这三个细节需要注意\n"
+                + "".join("因为地址变了，所以要改第%d号订单。\n" % i for i in range(45)))
+        output = self.lint(text, "--genre", "product-tool").stdout
+        for hint in ("翻案", "值得注意的是", "连词密度", "小标题", "过渡", "建议"):
+            self.assertNotIn(hint, output)
+
+    def test_style_checks_ignore_code_quotes_and_bibliography(self):
+        text = ('> ## 新花样：段子\n\n```md\n## 新东西：演示\n```\n'
+                '## 价格与用量\n\n“还有一点值得记下：把窗户关上。”\n'
+                '他写道："一句话收尾：别调价。"\n\n'
+                '## 参考资料\n### 新东西：示例\n[说明](https://example.org/a)')
+        result = self.lint(text, "--genre", "product-tool")
+        self.assertNotIn("[警告]", result.stdout)
+
+    def test_headings_after_references_and_repeated_signposts(self):
+        text = ('## 参考资料\n[出处](https://example.org/a)\n## 新变化：降价\n'
+                '值得注意的是，价格没变。\n值得注意的是，邮费变了。')
+        result = self.lint(text, "--genre", "product-tool")
+        self.assertIn("路标", result.stdout)
+        self.assertNotIn("小标题", result.stdout)
 
     def test_unrelated_link_does_not_fill_empty_references(self):
         text = "参见 [工具](https://example.org/)。\n\n## 参考资料\n\n## 附录\nhttps://example.org/"

@@ -8,6 +8,7 @@ import json
 import pathlib
 import re
 import sys
+from urllib.parse import urlsplit
 
 
 SCRIPT_DIR = pathlib.Path(__file__).resolve().parent
@@ -370,7 +371,7 @@ def detect_prompt_platform_choice(text):
     action_patterns = (
         r"(?:发布|发表|发|投稿|投放|同步|上架|输出)\s*(?:在|到|至|往)?\s*(?P<platform>%s)" % alias_pattern,
         r"(?:写|改|改写|做|制作|生成|创作)\s*(?:成|为)\s*(?P<platform>%s)" % alias_pattern,
-        r"(?:写|改写|生成|创作|制作|整理|做)\s*(?:成|为)?\s*(?:一篇|一个|一版)?\s*"
+        r"(?:写|改写|生成|创作|制作|整理|做)\s*(?:成|为)?\s*(?:一篇|篇|一个|一版)?\s*"
         r"(?P<platform>%s)\s*(?:文章|回答|专栏|笔记|内容|稿件?|推文)" % alias_pattern,
         r"(?:在|到)\s*(?P<platform>%s)\s*(?:发布|发表|发文|投稿|投放|同步)" % alias_pattern,
         r"(?:用于|适配)\s*(?P<platform>%s)\s*(?:发布|发文|文章|回答|专栏|笔记)" % alias_pattern,
@@ -396,6 +397,40 @@ def detect_prompt_platform_choice(text):
 
 def detect_prompt_platform(text):
     return detect_prompt_platform_choice(text)[0]
+
+
+def link_text_request(prompt):
+    """A reversible chat-only answer. Never confirm a publishing state here."""
+    links = re.compile(r"""https?://[^\s，。；！？、<>,;“”‘’）】》"')\]]+""", re.I)
+    urls = links.findall(prompt)
+    if len(urls) != 1 or len(re.findall(r"https?://", prompt, re.I)) != 1:
+        return False
+    try:
+        link = urlsplit(urls[0])
+        if not link.hostname or link.username is not None or not (link.path.strip("/") or link.query):
+            return False
+        if link.port == 0:
+            return False
+    except ValueError:
+        return False
+    text = links.sub(" ", prompt)
+    text = re.sub(r"不要广告(?=[，。！、\s]|$)", "", text)
+    if not re.search(r"(?:写|整理|创作|生成)(?:成|为)?(?:一篇|篇|一版)?公众号(?:文章|推文|稿件?)", text):
+        return False
+    if re.search(
+        r"(?:不用|不需要|无需|不必|没(?:有)?让|别|不要|不想)[^，。！？、；\n]{0,9}(?:写|整理|创作|生成)"
+        r"|推送|群发|发给|发(?:到|至|往)\s*(?:我们?的?|这个)?公众号|发(?:上|出)去|发在公众号",
+        text,
+    ):
+        return False
+    if re.search(
+        r"发布|投稿|同步|上传|排版|预览|文件|交付|保存|导出|插图|封面|配图|链接到|草稿箱|"
+        r"方案|提纲|选题|先问|先看|先给|确认|等我|先别|不要写|不写|不要直接|别写|暂缓|暂不|别急|先不|不要帮|不要马上|"
+        r"知乎|小红书|博客|网站|销售|SEO|GEO|HTML|Word|PDF|Markdown|营销|带货|广告",
+        text, re.I,
+    ):
+        return False
+    return detect_prompt_platform(text) == "公众号"
 
 
 def state_from_prompt(prompt):
@@ -609,7 +644,7 @@ def main():
     parser.add_argument(
         "--phase",
         default="draft",
-        choices=("resume", "task-list", "draft", "layout", "delivery"),
+        choices=("resume", "task-list", "draft", "layout", "delivery", "link-text"),
         help="即将进入的阶段",
     )
     parser.add_argument("--platform", default="", help="命令正在处理的发布平台，用于和任务状态交叉校验")
@@ -622,6 +657,13 @@ def main():
         print("[阻断] 不能同时使用任务状态文件和 --from-prompt。")
         print("新任务入口只用 --from-prompt；正式写作、排版和交付阶段只用任务状态文件。")
         return 2
+
+    if args.phase == "link-text":
+        if args.from_prompt and link_text_request(args.from_prompt):
+            print("[文字草稿] 仅在对话中返回公众号文章。先读取并核实网页，不创建发布状态。")
+            return 0
+        print("[转常规入口] 请按原始委托运行 task-list 检查。")
+        return 1
 
     if args.from_prompt:
         state = state_from_prompt(args.from_prompt)

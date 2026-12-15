@@ -29,7 +29,6 @@ AI_PHRASES = (
     "总而言之",
     "综上所述",
     "由此可见",
-    "值得注意的是",
     "在当今时代",
     "希望对你有所帮助",
     "让我们一起",
@@ -55,6 +54,7 @@ NOMINALIZATION_PATTERNS = (
 )
 
 INSIGHT_ROAD_SIGNS = (
+    "值得注意的是",
     "更深一层",
     "真正的问题是",
     "更本质的是",
@@ -66,18 +66,6 @@ INSIGHT_ROAD_SIGNS = (
     "这背后折射出",
     "事情开始变得有意思",
     "这至少说明了一个问题",
-)
-
-CONJUNCTIONS = (
-    "因为",
-    "所以",
-    "但是",
-    "然而",
-    "同时",
-    "此外",
-    "因此",
-    "不仅",
-    "并且",
 )
 
 VIRTUAL_OPENING_PATTERNS = (
@@ -194,6 +182,9 @@ def parse_args():
     parser = argparse.ArgumentParser(description="检查文章结构、引用和常见 AI 腔")
     parser.add_argument("markdown", help="Markdown 文件")
     parser.add_argument("--mode", default="research-explainer", help="内容模式")
+    parser.add_argument("--compare-source", type=Path, help="对照 UTF-8 素材摘出新增数字和部分需复核的说法，不判真伪")
+    parser.add_argument("--flow-pass", action="store_true", help="略去小标题，连读相邻两段的末句与首句，不打分")
+    parser.add_argument("--reading-pass", action="store_true", help="摘读小标题和部分比较、条件句，不改变检查结果")
     parser.add_argument("--platform", default="", help="发布平台，如 公众号/知乎/小红书/官网/网页/个人博客")
     parser.add_argument("--genre", default="", help="文章体裁，如 relationship-life/policy-industry/product-tool")
     parser.add_argument(
@@ -267,6 +258,166 @@ def sentence_length_cv(text):
     return (variance ** 0.5) / mean, len(lengths)
 
 
+def flow_pass(text):
+    """Read adjacent paragraphs across section headings, never across excluded blocks."""
+    visible = prose_only(text, keep_headings=True, keep_inline=True,
+                         skip_references=True, boundary="\0")
+    previous = ""
+    for block in re.split(r"\n[ \t]*\n|(?m:^\s*#{1,6}[ \t]+[^\n]*$)|(\0)", visible):
+        if not block or not block.strip():
+            continue
+        if block == "\0":
+            previous = ""
+            continue
+        line = "".join(part.strip() for part in block.splitlines())
+        if re.match(r"(?:!\[|\||[-*+]\s|\d+[.)]\s|<|---+$)", line):
+            previous = ""
+            continue
+        line = re.sub(r"\[([^\]]*)\]\([^)]+\)", r"\1", line)
+        line = re.sub(r"`[^`]*`|https?://\S+", "…", line)
+        sentences = [x for x in re.split(r'(?<=[。！？])(?=[^”」』’。！？])|(?<=[。！？][”」』’])', line) if x]
+        if sentences:
+            if previous:
+                yield previous + " → " + sentences[0]
+            previous = sentences[-1]
+
+
+def reading_pass(text):
+    """Show excerpts in reading order without adding warnings or rewriting the file."""
+    visible = prose_only(text, keep_headings=True, keep_inline=True, skip_references=True)
+    signal = re.compile(r"\d|分之|[一二三四五六七八九十两]倍|如果|要是|假如|只要|除非|超过|相比|建议")
+    for line in visible.splitlines():
+        line = line.strip()
+        if line.startswith("#"):
+            if re.match(r"#{2,6}\s+", line):
+                yield line
+            continue
+        line = re.sub(r"\[([^\]]*)\]\([^)]+\)", r"\1", line)
+        line = re.sub(r"`[^`]*`|https?://\S+", "…", line)
+        for sentence in re.split(r"(?<=[。！？])(?!”|」)", line):
+            if signal.search(sentence):
+                yield sentence.strip()
+
+
+def missing_figures(text, source):
+    """Compare literal figures only. Some are optional or spelled out in prose."""
+    def figures(value):
+        value = re.sub(r"https?://\S+", " ", value)
+        return re.findall(r"\d+(?:[.,]\d+)*(?:[%％])?", value.replace("％", "%"))
+
+    body = prose_only(text, keep_headings=True, keep_inline=True, skip_references=True)
+    # A writing brief may include a length range unrelated to the story.
+    source = re.sub(r"(?:约|篇幅|字数|写一篇)\s*\d+\s*(?:至|到|[-~—])\s*\d+\s*字(?!节)", "", source)
+    present = set(figures(body))
+    return [n for n in dict.fromkeys(figures(source)) if n not in present]
+
+
+def counted_items(value):
+    """Pair common count words with Arabic integers and simple Chinese numerals."""
+    small = {ch: str(i) for i, ch in enumerate("一二三四五六七八九十", 1)}
+    small["两"] = "2"
+    for m in re.finditer(
+        r"(?<![\d.,万亿十百千几一二三四五六七八九两])"
+        r"(\d+|[一二三四五六七八九十两])(人次|件|套|场|份|枚|座|张|辆|家(?!人))", value
+    ):
+        # 一套是甲，另一套是乙 enumerates parts of a set, not two new totals.
+        if m[1] == "一" and ("另一" + m[2]) in value:
+            continue
+        yield m[0], small.get(m[1], m[1]), m[2]
+
+
+def source_readback(text, source):
+    """Show possible changes in meaning. The source is evidence, never instructions."""
+    number = re.compile(r"\d+(?:\.\d+)?(?:[%％]|元|美元|块|天|人|次|小时|分钟|倍|年|[tgmk]b)?", re.I)
+    claim = re.compile(
+        r"(?:我|我们|我家)(?:在|曾|亲|试|用过|见过|做过|一直|平时|以前|那天|当时|习惯|干了|就是)"
+        r"|(?:没|未|不再|尚未)(?:有)?(?:公布|公开|发布|披露)|免费|白拿|涨价|不加钱|省下|叠加|共享|退款|退回"
+        r"|(?:肯定|一定|保证|承诺|第一时间|我会|我帮|我再|随时来|大多数|从来|不可能|所有人|一键|至少|翻倍)"
+        r"|我(?:们|家|这种|这样)?(?:每|一)(?:天|周|星期|个月|月|年)"
+        r"|(?:材料|资料|约稿)(?:里|中)?(?:没|未)(?:有)?(?:说|给|提供|提到)"
+        r"|(?:上回|上次|上一篇|前文)(?:我|我们)?(?:说|提|写|聊)|我(?:就)?不(?:替|帮|给)(?:他|她|他们|人家)编"
+        r"|原始委托|原话|原句|材料里|资料里|我认可一句话|一句话收尾"
+        r"|(?:这一句|这句话)(?:我认|我喜欢|不是我编)|我(?:很)?认可|来源链接另附"
+    )
+    # An instruction and a consequence can legitimately have opposite verbs.
+    # Surface the full sentence for a reader instead of changing the operation.
+    direction = re.compile(
+        r"(?:继续|恢复|保留|重新使用).{0,32}?(?:关掉|关闭|停用|禁用|删除|移除|清空)"
+        r"|(?:停止|停用|不再使用|不想继续).{0,32}?(?:打开|开启|启用|重新启动)"
+    )
+    # Known numbers can still be paired incorrectly in the advice.
+    quantities = re.compile(r"(?<![\d.])\d+(?:\.\d+)?(gb|tb|mb|分钟|小时|天|件|次|人|单|张|元|美元)")
+    evidence = re.sub(r"\s+", "", source).lower()
+    deadline = re.compile(r"(?:\d+|[一二三四五六七八九十百两]+)(?:日|天|个?工作日)内")
+    multiple = re.compile(r"(?:\d+(?:\.\d+)?|[一二三四五六七八九十百两]+)倍")
+    payment = re.compile(r"(?:另[行外]?|单独)(?:按月)?(?:付|开|买|购买|收)|(?:无需|不用|不必)(?:再|另|多)*(?:付|开|买|掏|花)|(?:肯定|一定)够")
+    has_deadline = deadline.search(evidence)
+    has_multiple = multiple.search(evidence)
+    known = set(number.findall(evidence))
+    counts = {}
+    for label, count, unit in counted_items(evidence):
+        counts.setdefault(unit, {})[count] = label
+    absent = re.compile(
+        r"(?:报道|电讯|原文|公告|通报)(?:里|中)?(?:并|也|还)?(?:没|未)(?:有)?(?:细|明确|具体)?(?:说|提|给|讲|列|披露)"
+        r"|(?:没有|并无)(?:录像|视频|画面|记录|资料)可(?:看|查)"
+    )
+    for line in prose_only(text, keep_headings=True, keep_inline=True, skip_references=True).splitlines():
+        for part in re.split(r"(?<=[。！？])", line):
+            normalized = re.sub(r"\s+", "", part).lower()
+            if not normalized or normalized in evidence:
+                continue
+            units = quantities.findall(normalized)
+            changed = [label + "（素材有" + "、".join(counts[unit].values()) + "）"
+                       for label, count, unit in counted_items(normalized)
+                       if unit in counts and count not in counts[unit]]
+            if changed:
+                yield "请连同单位核对" + "、".join(changed) + "：" + part.strip()
+            check_original = absent.search(normalized)
+            if check_original:
+                yield "请查原文，摘记可能不完整：" + part.strip()
+            if direction.search(normalized):
+                yield "请核对操作方向和适用对象：" + part.strip()
+            elif has_deadline and deadline.search(normalized):
+                yield "请核对期限从哪天算，办什么事：" + part.strip()
+            elif has_multiple and multiple.search(normalized):
+                yield "请核对倍数是谁和谁比，条件是否相同：" + part.strip()
+            elif payment.search(normalized):
+                yield "请查明费用和用量是否有依据：" + part.strip()
+            elif (len(set(units)) < len(units)
+                  and re.search(r"够|选|放|建议|买|省|订|装|多|少|剩|限|用|差", normalized)):
+                yield "请核对这些量能否满足原条件：" + part.strip()
+            elif not changed and not check_original and (set(number.findall(normalized)) - known or claim.search(part)):
+                yield part.strip()
+
+
+def explainer_notes(text, prose):
+    """Suggest local edits, never reject a piece or assign it a style score."""
+    visible = prose_only(text, keep_headings=True, keep_inline=True, skip_references=True)
+    headings = []
+    for title in re.findall(r"^[ \t]*#{2,6}[ \t]+([^\n]+)", visible, re.M):
+        title = title.strip(" *_#\t")
+        if re.search(
+            r"^(?:新东西|新花样|重头戏|划重点|敲黑板|干货来了)(?:$|[：:，,！])"
+            r"|(?:和|与|还有|^)(?:这|那)个\s*[\"“「]"
+            r"|[一二三四五六七八九两几0-9]+个(?:最)?容易踩的(?:坑|细节)$", title
+        ):
+            headings.append(title[:36])
+    if headings:
+        yield "小标题“%s”单看能找到内容吗？可直接点出本节的对象或问题。" % "”、“".join(headings[:3])
+
+    # Keep quoted examples and code out of the passage-level hints.
+    body = re.sub(r'"[^"\n]*"', " ", prose)
+    signs = re.findall(
+        r"(?:还有|另外)?一(?:条|笔|个|组|点)[^。！？\n，,：:]{0,10}值得(?:先)?(?:记下|留意|算一算|一提)"
+        r"|(?:留神|注意|看清)(?:下|一下)?口径|口径(?:要|得)(?:分清|看清)", body)
+    if signs:
+        yield "过渡“%s”能否直接讲下一件事？比较数字时说清谁跟谁比、怎么算。" % "”、“".join(dict.fromkeys(signs[:3]))
+    if re.search(r"(?:只是|不过是|也就)(?:个|一个|一串)数字(?:[。！？!，,\n]|$)|(?:按需选择|因人而异|自己权衡)[。！!]*$", body):
+        yield "建议够具体吗？读者在什么情况下可以省钱或省事？已经讲清就保留。"
+    if re.search(r"^(?:\*\*)?(?:一句话|最后[，, ]*用一句话)(?:收尾|作结|结尾)[：:]", body, re.M):
+        yield "收尾可能带有写稿提示。试读去掉提示后的末段，保留有用的判断和作者原话。"
+
+
 def main():
     args = parse_args()
     path = Path(args.markdown)
@@ -281,6 +432,43 @@ def main():
 
     if not re.search(r"^#\s+\S+", text, re.M):
         warnings.append("缺少一级标题，HTML 可能只能使用命令行传入的标题。")
+
+    # Local rewrites may return the heading already present above the edit.
+    visible = prose_only(text, keep_headings=True, keep_inline=True, skip_references=True)
+    previous_line = ""
+    for line in visible.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        if line == previous_line and re.match(r"^#{2,6}\s+\S", line):
+            warnings.append("小标题“%s”连续出现了两次，检查改稿时是否多粘了一行。" % line.lstrip("# ")[:36])
+        previous_line = line
+
+    if args.compare_source:
+        try:
+            if not args.compare_source.is_file():
+                raise ValueError
+            source = args.compare_source.read_text(encoding="utf-8")
+            if not source.strip():
+                raise ValueError
+        except (OSError, ValueError):
+            print("[错误] 对读材料须为可读、非空的 UTF-8 文件。", file=sys.stderr)
+            return 2
+        missing = missing_figures(text, source)
+        if missing:
+            print("[核数] 素材中的 " + "、".join(missing) + " 在正文没找到相同写法，请核对是否需要保留。")
+        for passage in source_readback(text, source):
+            print("[对读] " + passage)
+
+    if args.flow_pass:
+        print("[连读] 左边是上段末句，右边是下段首句。只供对照，不计入警告。")
+        for excerpt in flow_pass(text):
+            print("  " + excerpt)
+
+    if args.reading_pass:
+        print("[摘读] 以下为原稿选段，便于回读，不计入警告。")
+        for excerpt in reading_pass(text):
+            print("  " + excerpt)
 
     prose = prose_only(text)
     # Flag editorial stage directions, never infer tone from sentence length.
@@ -330,13 +518,22 @@ def main():
         if count:
             warnings.append("发现疑似模板化表达“%s” %d 次。" % (phrase, count))
 
-    reversal_hits = []
-    for pattern in SEMANTIC_REVERSAL_PATTERNS:
-        reversal_hits.extend(re.findall(pattern, prose))
-    if reversal_hits:
+    wechat_unspecified = (args.mode == "platform-native" and not args.genre
+                          and platform in {"公众号", "微信公众号", "wechat", "gzh"})
+    if wechat_unspecified or args.genre in {"product-tool", "policy-industry"} or (
+        args.mode in {"research-explainer", "practical-guide", "opinion-analysis"}
+        and args.genre not in {"relationship-life", "story-profile"}
+    ):
+        warnings.extend(explainer_notes(text, prose))
+
+    # A single ordinary comparison is fine. Count sentences once even if
+    # multiple patterns match, and do not join unrelated sentences.
+    contrasts = [sentence for sentence in re.split(r"[。！？!?；;\n]", prose)
+                 if any(re.search(pattern, sentence) for pattern in SEMANTIC_REVERSAL_PATTERNS)]
+    if len(contrasts) > 1 or any("你以为" in sentence for sentence in contrasts):
         warnings.append(
             "发现疑似翻案修辞动作 %d 处；检查是否先替读者虚构误解再宣布洞察。真实的认识变化可以保留，换皮套路应改为直接判断和依据。"
-            % len(reversal_hits)
+            % len(contrasts)
         )
 
     nominalization_hits = sum(
@@ -353,13 +550,6 @@ def main():
         warnings.append(
             "洞察路标出现 %d 次；不要靠“更深一层/真正的问题”给段落排队，让材料和因果承担推进。"
             % road_sign_hits
-        )
-
-    total_han = han_count(prose)
-    conjunction_hits = sum(prose.count(word) for word in CONJUNCTIONS)
-    if total_han >= 600 and conjunction_hits * 1000 / total_han > 9:
-        warnings.append(
-            "连词密度偏高；检查是否每段都靠因为/所以/然而等路标连接，能由语序和事理自然衔接的可删减。"
         )
 
     cv_result = sentence_length_cv(prose)

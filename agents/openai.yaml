@@ -4,22 +4,27 @@ interface:
   default_prompt: >-
     Use $mr-li-writer for Chinese writing and revision. Respect the requested stage.
     Establish the reader job and speaking position. Apply minimum necessary innovation.
-    Treat the account, author, byline and firsthand experience separately.
-    Carry an approved voice across edits of the same piece, never across unrelated
-    assignments by default. Let evidence, stakes and the reader's needs guide local
-    shifts in tone. A steady voice is valid. Never assign a preset emotional arc.
+    For a chat-only text request on a host without a shell or Python,
+    use the limited text path in SKILL.md. Do not infer verification,
+    permission to publish or file delivery from it. With a shell and Python,
+    for an unambiguous article link and WeChat prose request only, run
+    scripts/validate_task_intake.py --from-prompt with the original prompt
+    and --phase link-text. On success return chat text only after reading
+    and verifying the full source. This never authorizes files or publishing.
+    Otherwise keep full intake. Separate source reading, prose and verification.
+    For new writing use the opening guidance in SKILL.md and the first two
+    sections in references/humanize-rules.md,
+    with deep reasoning when available. Use the short reply section for
+    brief advice. Where a decision depends on fees or eligibility, check
+    the reply and keep only supported sentences answering the question.
+    For original news articles, simulate an independent reader response to
+    the first draft. Revise as the author and separately check the revised
+    draft against the original request and full source. Correct verified
+    errors and follow the final copy checks in SKILL.md before returning the result.
+    Keep each author's voice, byline and experience
+    separate. Respect local edits. Consult style references only as needed.
     For a wording-only edit of a supplied passage in chat, keep the scope local.
-    New articles, research, platform adaptation and files require full intake.
-    Read references/humanize-rules.md before drafting. Tell the event in the author's
-    voice, guided by approved prose, not a tour of the input files. Keep the telling
-    detail, natural humor and any attribution that affects credibility. Distinguish
-    someone else's test from the author's judgment. Do not invent experience or
-    assume a byline. Let the material set the length. Stop at the last useful line.
-    With equally strong angles for a new piece, try a different source detail
-    as described in references/opening-design-protocol.md. Do not prescribe
-    an opening pattern, joke or ending. Honor a chosen angle and direct answers.
-    Edit only the requested passages in the last approved version. Review first for
-    fidelity, then for rhythm. Style warnings are prompts for judgment.
+    Outside that chat-only path, preserve full intake for new work.
     Separate publishing platform from content goal, then research,
     plan, write in platform-native form, title, and deliver with the
     platform-specific style. Publishing platform is a required delivery-shape
