@@ -41,3 +41,31 @@ class EditorialFocusTests(unittest.TestCase):
                 self.assertEqual(focus("写一篇新闻", material), "")
         self.assertIn("白跑", focus("写给家长", "周末参加活动，需现场报名。"))
         self.assertIn("当事人", focus("职场文章", "一周的工作时间有半天花在审核上。"))
+
+
+class ReleaseEvidenceTests(unittest.TestCase):
+    def test_release_precedes_single_report_excerpt(self):
+        from scripts.writer import _news_request, reading_request
+        brief = "根据链接写篇文章"
+        source = "https://example.org/news\n相机软件更新，新增离线修图。\n此前其他工具也能离线修图。"
+        self.assertFalse(_news_request(brief, source))
+        self.assertIn("3. 此前其他工具", reading_request(brief, source))
+        self.assertTrue(_news_request(brief, "https://example.org/news\n音乐节发布演出日程。"))
+
+    def test_only_selected_source_lines_are_highlighted(self):
+        source = "客户端上线新功能。\n平板也能用了。\n去年只支持电脑。"
+        prompt = draft_request("写篇文章", source, '[2,3,3,0,-1,true,42,"行业第一"]')
+        self.assertIn("平板也能用了。\n去年只支持电脑。", prompt)
+        self.assertEqual(prompt.count("客户端上线新功能。"), 0)
+        self.assertEqual(prompt.count("去年只支持电脑。"), 1)
+        self.assertNotIn("行业第一", prompt)
+        self.assertIn(source, draft_request("完整对比", source, "[2,3]"))
+        self.assertIn(source, draft_request("写篇文章", source, "选第七行"))
+
+    def test_scope_and_limited_evidence(self):
+        from scripts.editorial_focus import release_context
+        source = "新版插件支持离线导出。"
+        self.assertIn("不凭记忆补竞品", draft_request("只根据原文写", source))
+        for brief in ("只改标点", "整理口述", "逐字保留", "润色"):
+            self.assertFalse(release_context(brief, source))
+        self.assertFalse(release_context("写新闻", "农产品价格指数发布。"))

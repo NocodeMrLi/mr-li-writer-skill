@@ -3,11 +3,24 @@
 import re
 
 
+def release_context(brief, source):
+    """Keep relevant history available before selecting a single news excerpt."""
+    if re.search(r"口述|随笔|回忆|逐字|原样|只改|润色", brief):
+        return ""
+    text = re.sub(r"https?://\S+", "", brief + "\n" + source)
+    if not (re.search(r"更新|升级|新版本|新版|推出|发布|上线|首发|新增|首次支持|开放公测", text)
+            and re.search(r"模型|软件|客户端|应用程序|数码产品|插件|系统版本|新功能|智能体|支持.{0,8}操作|\b(?:API|App|Agent|SDK)\b", text, re.I)):
+        return ""
+    return ("假如读者早就用别的办法做过这件事，这次还有什么值得告诉他？有相关先例就把具体做法讲给他听。"
+            "分清哪家产品、哪个版本、在什么条件下能用。不凭记忆补竞品，不凭演示断言首创或更好用。")
+
+
 def focus(brief, source):
     if re.search(r"口述|随笔|回忆", brief) and "我" in source:
         return ("保留讲述人自己的话和原来的眼光。一个人后来怎么做，常能看出他改了主意。"
                 "讲到这个动作就可以停。别替他补当时心里想什么，也别给笑话配解释。")
-    hints = []
+    context = release_context(brief, source)
+    hints = [context] if context else []
     if re.search(r"时刻|提前|延后|改到|推迟|改成|改为|调整|截至|截止|关闭", source) and re.search(
             r"[零〇一二三四五六七八九十两0-9]+(?:点|时(?!间)|分钟)|[0-9][:：][0-9]|上午|下午|首班|末班", source):
         hints.append("把每个时间放回它对应的动作。最早和最晚两种情况都走一遍，"
@@ -33,7 +46,7 @@ def focus(brief, source):
                      "别替当事人安排一场谈话，别替同事猜心思。读者在做同样的事时能怎样判断？")
     if re.search(r"报名|办理|预约|入场|到场|开放时间|活动通知|活动地点|参加活动", source):
         hints.append("读者照着这篇文章出门，最可能在哪一步白跑？想清他那天能办什么，哪件事还没确定。")
-    if re.search(r"演示|试验|试点|试行", source):
+    if not context and re.search(r"演示|试验|试点|试行", source):
         hints.append("这一次看见的过程能说明什么？以后是否都如此，要看有没有明确规定。")
     return "\n".join(hints[:2])
 
