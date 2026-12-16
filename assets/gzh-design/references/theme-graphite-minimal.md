@@ -88,20 +88,20 @@
 
 ```html
 <section style="padding:0 10px 40px;">
-  <p style="font-size:11px;color:#A1A1AA;margin:0 0 16px;letter-spacing:2px;">
+  <p style="font-size:11px;color:#686871;margin:0 0 16px;letter-spacing:2px;">
     <span leaf="">本文看点</span>
   </p>
   <section style="display:flex;justify-content:space-between;">
     <section style="flex:1;min-width:0;box-sizing:border-box;background:#FAFAFA;border-top:1px solid #E4E4E7;padding:18px 12px 16px;margin-right:8px;">
-      <p style="font-size:11px;color:#A1A1AA;font-weight:500;margin:0 0 8px;letter-spacing:1px;"><span leaf="">01</span></p>
+      <p style="font-size:11px;color:#686871;font-weight:500;margin:0 0 8px;letter-spacing:1px;"><span leaf="">01</span></p>
       <p style="font-size:13px;font-weight:700;color:#27272A;margin:0;line-height:1.5;word-break:break-word;overflow-wrap:anywhere;"><span leaf="">{{看点一}}</span></p>
     </section>
     <section style="flex:1;min-width:0;box-sizing:border-box;background:#FAFAFA;border-top:1px solid #E4E4E7;padding:18px 12px 16px;margin-right:8px;">
-      <p style="font-size:11px;color:#A1A1AA;font-weight:500;margin:0 0 8px;letter-spacing:1px;"><span leaf="">02</span></p>
+      <p style="font-size:11px;color:#686871;font-weight:500;margin:0 0 8px;letter-spacing:1px;"><span leaf="">02</span></p>
       <p style="font-size:13px;font-weight:700;color:#27272A;margin:0;line-height:1.5;word-break:break-word;overflow-wrap:anywhere;"><span leaf="">{{看点二}}</span></p>
     </section>
     <section style="flex:1;min-width:0;box-sizing:border-box;background:#FAFAFA;border-top:1px solid #E4E4E7;padding:18px 12px 16px;">
-      <p style="font-size:11px;color:#A1A1AA;font-weight:500;margin:0 0 8px;letter-spacing:1px;"><span leaf="">03</span></p>
+      <p style="font-size:11px;color:#686871;font-weight:500;margin:0 0 8px;letter-spacing:1px;"><span leaf="">03</span></p>
       <p style="font-size:13px;font-weight:700;color:#27272A;margin:0;line-height:1.5;word-break:break-word;overflow-wrap:anywhere;"><span leaf="">{{看点三}}</span></p>
     </section>
   </section>
@@ -131,11 +131,11 @@
 ```html
 <section style="margin-top:56px;margin-bottom:32px;padding:0 10px;">
   <section style="position:relative;padding-bottom:20px;border-bottom:1px solid #E4E4E7;">
-    <p style="font-size:48px;font-weight:900;color:#E4E4E7;margin:0;line-height:1;letter-spacing:-2px;">
+    <p style="font-size:48px;font-weight:900;color:#909098;margin:0;line-height:1;letter-spacing:-2px;">
       <span leaf="">{{编号}}</span>
     </p>
     <section style="margin-top:-8px;">
-      <p style="font-size:10px;color:#A1A1AA;font-weight:500;letter-spacing:3px;margin:0 0 6px;text-transform:uppercase;">
+      <p style="font-size:10px;color:#686871;font-weight:500;letter-spacing:3px;margin:0 0 6px;text-transform:uppercase;">
         <span leaf="">{{ENGLISH TAG}}</span>
       </p>
       <h3 style="font-size:20px;font-weight:800;color:#27272A;margin:0;letter-spacing:0.5px;line-height:1.4;">
@@ -152,7 +152,7 @@
 **结语章节变体**（编号用 `∞` 替代数字，契合极简的无限循环意象，英文标签用 `THE END` / `EPILOGUE`）：
 
 ```html
-<p style="font-size:48px;font-weight:900;color:#E4E4E7;margin:0;line-height:1;letter-spacing:-2px;">
+<p style="font-size:48px;font-weight:900;color:#909098;margin:0;line-height:1;letter-spacing:-2px;">
   <span leaf="">∞</span>
 </p>
 ```

@@ -33,6 +33,11 @@ REPEATED_OPENERS = (
     "说到这里",
 )
 
+FIRSTHAND = re.compile(
+    r"我(?:们)?(?:自己|本人|亲自|亲手|昨天|今天|上周|刚刚|刚|特意|也|还|曾经|曾|在现场){0,3}"
+    r"(?:实测|亲测|试过|试了|用过|用了|跑了一趟|去过|体验过|体验了|采访了|亲眼|亲耳)"
+)
+
 LEFT_BRANCH_PATTERNS = (
     re.compile(r"(?:^|[。！？]\s*)在[^，。！？\n]{12,70}(?:以后|之后|之前|以前|过程中|情况下|背景下)，"),
     re.compile(r"(?:^|[。！？]\s*)那些[^，。！？\n]{10,60}的[^，。！？\n]{2,30}[，。]"),
@@ -149,11 +154,39 @@ def metaphor_cluster(text: str, distance: int = 800):
     return None
 
 
+def voice_questions(text: str):
+    """Read combinations in context. A lone conversational turn proves nothing."""
+    for pattern, question in (
+        (r"(?:说实话|说真的|说句实在话|讲真|说白了|怎么说呢|坦白说|你别说)[，,]",
+         "这些口头禅是作者平常的说法，还是每一段都在起头？试着直接接上前一句，语气有变化就留。"),
+        (r"(?:再|不妨|比如)?(?:假如|假设|想象一下|设想一下)[，, ]?你",
+         "每次都要读者换一个身份吗？如果在比较不同条件就保留，否则看看能否用同一件事讲明白。"),
+        (r"我(?:个人|倒|还是|反而|也|更)?觉得",
+         "每处都需要提醒读者这是个人判断吗？让理由接着上文走，拿掉会把意见说成事实的地方要留。"),
+    ):
+        starts = re.finditer(r"(?:^|[。！？])\s*(" + pattern + ")", text, re.M)
+        leads = [match[1].rstrip("，,") for match in starts]
+        if len(leads) >= 3:
+            yield f"几处都从“{'、'.join(leads[:3])}”说起。{question}"
+
+    staged = re.search(
+        r"(?:你是不是也|你有没有|不知道你有没有)[^。！？\n]{0,28}[？?]\s*"
+        r"(?:先别急|别急着|听我|且听|别慌|今天就来)", text)
+    if staged:
+        yield f"“{staged[0]}”在回答读者的疑问吗？如果只为让人往下看，试着从答案讲起。"
+    ending = re.search(
+        r"(?:让我们|让大家)(?:一起|共同|一同)?(?:拭目以待|拥抱未来|期待更多可能|见证更多可能)"
+        r"[^。！？\n]{0,22}[。！？!]?\s*$", text)
+    if ending:
+        yield f"“{ending[0].strip()}”换到别的文章也能用吗？停在上一句试读，别把作者真想说的祝愿删了。"
+
+
 def prose_findings(visible: str):
     """Use the upstream detectors on unquoted body text, without a style score."""
     rows = [line if not re.match(r"^\s*(?:[#|>]|[-+*]\s|\d+[.、]\s)", line) else ""
             for line in visible.splitlines()]
     text = "\n".join(rows)
+    yield from voice_questions(text)
     heavy = heavy_de_sentences(text)
     lead = next((m for p in LEFT_BRANCH_PATTERNS for m in p.finditer(text)), None)
     if heavy or lead:

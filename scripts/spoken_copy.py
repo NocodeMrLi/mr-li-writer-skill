@@ -9,8 +9,13 @@ else:
 
 
 def requested_title(brief):
-    match = re.search(r'(?:题目|标题)(?:就)?(?:用|为|叫|定为|写成|是|[：:])\s*[“「《"]([^”」》"\n]+)[”」》"]', brief)
-    return match[1].strip() if match else ""
+    pattern = r'(?:题目|标题)(?:就)?(?:用|为|叫|定为|写成|是|[：:])\s*[“「《"]([^”」》"\n]+)[”」》"]'
+    for match in re.finditer(pattern, brief):
+        prefix = brief[:match.start()].rstrip()
+        if re.search(r"(?:小|副|原|旧|(?:原文|原稿|报道|原来|之前|上次)的?|(?:不要|别|不用|不能|不把|禁止)(?:再)?(?:把|将)?)$", prefix):
+            continue
+        return match[1].strip()
+    return ""
 
 
 def arrange(brief, source, respond, keep=()):

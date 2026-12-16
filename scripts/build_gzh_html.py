@@ -23,11 +23,23 @@ import subprocess
 import sys
 
 try:
+    from layout_support import (
+        ORDERED_PREFIX, confirmed_value, read_manuscript, render_links, render_template, render_with_code,
+        source_digest, split_table_row, write_layout,
+    )
     from reader_text import process_leaks
     from source_governance import compile_named_source_regex, has_commercial_source_exposure, source_role_names
+    from validate_gzh_html import report
+    from validate_task_intake import canonical_style
 except ImportError:
+    from scripts.layout_support import (
+        ORDERED_PREFIX, confirmed_value, read_manuscript, render_links, render_template, render_with_code,
+        source_digest, split_table_row, write_layout,
+    )
     from scripts.reader_text import process_leaks
     from scripts.source_governance import compile_named_source_regex, has_commercial_source_exposure, source_role_names
+    from scripts.validate_gzh_html import report
+    from scripts.validate_task_intake import canonical_style
 
 
 def configured_commercial_source_regex():
@@ -64,13 +76,14 @@ THEMES = {
         "name": "摸鱼绿",
         "desc": "教程、测评、清单、工具盘点",
         "main": "#059669",
+        "button": "#047D59",
         "deep": "#065F46",
         "light": "#ECFDF5",
         "lighter": "#D1FAE5",
         "mark": "#A7F3D0",
         "title": "#111827",
         "text": "#374151",
-        "muted": "#9CA3AF",
+        "muted": "#6B7280",
         "line": "#D1D5DB",
         "surface": "#FFFFFF",
         "radius": "12px",
@@ -87,7 +100,7 @@ THEMES = {
         "mark": "#FECACA",
         "title": "#1C1917",
         "text": "#374151",
-        "muted": "#9CA3AF",
+        "muted": "#6B7280",
         "line": "#E5E7EB",
         "surface": "#FFFFFF",
         "radius": "12px",
@@ -104,7 +117,7 @@ THEMES = {
         "mark": "#A1A1AA",
         "title": "#18181B",
         "text": "#3F3F46",
-        "muted": "#A1A1AA",
+        "muted": "#70707A",
         "line": "#E4E4E7",
         "surface": "#FFFFFF",
         "radius": "4px",
@@ -121,7 +134,7 @@ THEMES = {
         "mark": "#B5C8BC",
         "title": "#2B2B2B",
         "text": "#525252",
-        "muted": "#A3A3A3",
+        "muted": "#727272",
         "line": "#E8E8E8",
         "surface": "#FFFFFF",
         "radius": "0",
@@ -132,6 +145,7 @@ THEMES = {
         "name": "摸鱼票据风",
         "desc": "工具对比、创意评测、票据/门票视觉隐喻",
         "main": "#059669",
+        "button": "#047D59",
         "deep": "#064E3B",
         "light": "#ECFDF5",
         "lighter": "#D1FAE5",
@@ -149,13 +163,14 @@ THEMES = {
         "name": "橄榄手记",
         "desc": "内刊手记、深度评测、案例复盘、系统性说明",
         "main": "#ED7B2F",
+        "button": "#B05313",
         "deep": "#1E1F23",
         "light": "#FFF4E8",
         "lighter": "#F8E7D2",
         "mark": "#ED7B2F",
         "title": "#1E1F23",
         "text": "#3F3F38",
-        "muted": "#8C877B",
+        "muted": "#706C61",
         "line": "#D8D1C4",
         "surface": "#FBF8EF",
         "radius": "10px",
@@ -202,15 +217,6 @@ def normalize_cn_punctuation(text):
 CJK_ASCII_PUNCT = re.compile(r"(?<=[一-鿿㐀-䶿])[,;!?:()]|[,;!?:()](?=[一-鿿㐀-䶿])")
 
 
-def split_table_row(line):
-    text = line.strip()
-    if text.startswith("|"):
-        text = text[1:]
-    if text.endswith("|"):
-        text = text[:-1]
-    return [cell.strip() for cell in text.split("|")]
-
-
 def is_table_separator(line):
     cells = split_table_row(line)
     return bool(cells) and all(re.fullmatch(r":?-{3,}:?", cell) for cell in cells)
@@ -225,7 +231,19 @@ def starts_table(lines, index):
     )
 
 
+def printed_link(label, url):
+    # Rich-text paste may strip external anchors. Keep the reference readable.
+    address = html.escape(url)
+    if label == address:
+        return label
+    return label + '（<span style="word-break:break-all;overflow-wrap:anywhere;">' + address + '</span>）'
+
+
 def inline_html(text, theme):
+    return render_links(text, lambda value: _inline_html(value, theme), printed_link)
+
+
+def _inline_html(text, theme):
     token_re = re.compile(r"(\*\*.+?\*\*|==.+?==|\+\+.+?\+\+|<u>.+?</u>|`.+?`)")
     out = []
     pos = 0
@@ -244,7 +262,7 @@ def inline_html(text, theme):
         elif token.startswith("`"):
             out.append(
                 '<span style="background:#F1F5F9;color:%s;padding:1px 6px;border-radius:4px;font-family:Consolas,Monaco,monospace;font-size:14px;">%s</span>'
-                % (theme["main"], leaf(token[1:-1]))
+                % (theme["main"], code_leaf(token[1:-1]))
             )
         pos = match.end()
     if pos < len(text):
@@ -277,12 +295,17 @@ def parse_blocks(md_text):
         m_img = re.match(r"!\[([^\]]*)\]\(([^)]+)\)", stripped)
         if m_img:
             blocks.append(("image", m_img.group(1).strip(), m_img.group(2).strip()))
+            tail = stripped[m_img.end():].strip()
+            if tail:
+                blocks.append(("paragraph", tail))
             i += 1
             continue
 
         m_head = re.match(r"^(#{1,6})\s+(.+)$", stripped)
         if m_head:
-            blocks.append(("heading", len(m_head.group(1)), m_head.group(2).strip()))
+            # Only a leading H1 supplies the cover. Keep later H1s as chapters.
+            level = len(m_head.group(1))
+            blocks.append(("heading", 2 if blocks and level == 1 else level, m_head.group(2).strip()))
             i += 1
             continue
 
@@ -315,10 +338,10 @@ def parse_blocks(md_text):
             blocks.append(("list", items))
             continue
 
-        if re.match(r"^\d+[.、)]\s*", stripped):
+        if ORDERED_PREFIX.match(stripped):
             items = []
-            while i < len(lines) and re.match(r"^\d+[.、)]\s*", lines[i].strip()):
-                items.append(re.sub(r"^\d+[.、)]\s*", "", lines[i].strip()))
+            while i < len(lines) and ORDERED_PREFIX.match(lines[i].strip()):
+                items.append(ORDERED_PREFIX.sub("", lines[i].strip()))
                 i += 1
             blocks.append(("olist", items))
             continue
@@ -331,10 +354,10 @@ def parse_blocks(md_text):
         para = [stripped]
         i += 1
         while i < len(lines) and lines[i].strip() and not re.match(
-            r"^(#{1,6}\s|[-*]\s|\d+[.、)]\s*|>|```|!\[|---|\*\*\*)",
+            r"^(#{1,6}\s|[-*]\s|>|```|!\[|---|\*\*\*)",
             lines[i].strip(),
         ):
-            if starts_table(lines, i):
+            if starts_table(lines, i) or ORDERED_PREFIX.match(lines[i].strip()):
                 break
             para.append(lines[i].strip())
             i += 1
@@ -405,7 +428,7 @@ def connected_title(text):
 def emphasis_parts(text):
     """Highlight only a complete short clause, never an arbitrary character slice."""
     clause = re.match(r"([^，。！？；：、]{2,10})([，。！？；：、].*)$", text)
-    if not clause:
+    if not clause or re.match(r"[^，。！？；：、]*\d、\d", text):
         return text, "", ""
     return "", clause.group(1), clause.group(2)
 
@@ -578,13 +601,18 @@ def cover_lead(blocks):
 
 
 def html_text(text):
-    text = str(text or "")
+    def markup(value):
+        return render_with_code(value, render_markup, html.escape)
+
+    return render_links(str(text or ""), markup, printed_link)
+
+
+def render_markup(text):
     text = re.sub(r"\*\*(.+?)\*\*", r"\1", text)
     text = re.sub(r"==(.+?)==", r"\1", text)
     text = re.sub(r"\+\+(.+?)\+\+", r"\1", text)
     text = re.sub(r"<u>(.+?)</u>", r"\1", text)
     text = re.sub(r"~~(.+?)~~", r"\1", text)
-    text = re.sub(r"`(.+?)`", r"\1", text)
     return html.escape(normalize_cn_punctuation(text))
 
 
@@ -792,15 +820,16 @@ def component_hero(theme_key, components, title, blocks):
 
 def component_toc(theme_key, components, headings):
     selected = [h[2] for h in headings if h[1] == 2][:3]
-    if len(selected) < 2:
+    # Only the adaptive green layout has a two-card variant.
+    if len(selected) < (2 if theme_key == "moyu-green" else 3):
         return ""
     if theme_key == "moyu-green":
         cards = []
         for idx, text in enumerate(selected, 1):
             active = idx == 1
-            background = "linear-gradient(135deg,#059669,#10B981)" if active else "#fff"
+            background = "linear-gradient(135deg,#046846,#047857)" if active else "#fff"
             color = "#fff" if active else "#111827"
-            muted = "rgba(255,255,255,0.72)" if active else "#9CA3AF"
+            muted = "#FFFFFF" if active else "#646b78"
             border = "border:1px solid #E5E7EB;" if not active else ""
             shadow = "" if active else "box-shadow:0 2px 6px rgba(0,0,0,0.04);"
             margin = "8px" if idx < len(selected) else "0"
@@ -812,12 +841,12 @@ def component_toc(theme_key, components, headings):
                 '<span leaf="">%s</span></p>'
                 '<p style="font-size:10px;color:%s;margin:0;"><span leaf="">CHAPTER %02d</span></p>'
                 '</section>'
-                % (background, border, margin, shadow, muted, idx, color, html_text(short_text(text, 24)), muted, idx)
+                % (background, border, margin, shadow, muted, idx, color, html_text(text), muted, idx)
             )
         return (
             '<section style="margin:0 20px 32px;">'
             '<section style="display:flex;align-items:center;margin-bottom:10px;">'
-            '<p style="font-size:10px;color:#9CA3AF;margin:0;letter-spacing:2px;font-weight:600;"><span leaf="">%02d PARTS</span></p>'
+            '<p style="font-size:10px;color:#646b78;margin:0;letter-spacing:2px;font-weight:600;"><span leaf="">%02d PARTS</span></p>'
             '</section>'
             '<section style="display:flex;width:100%%;max-width:100%%;box-sizing:border-box;align-items:stretch;">%s</section>'
             '</section>' % (len(selected), "".join(cards))
@@ -897,13 +926,13 @@ def component_subheading(theme_key, components, text, number):
         return zen_paragraph("【%s】" % text)
     if theme_key == "olive-journal":
         snippet = select_code(components, 9, 0)
-        return apply_component(snippet, {"前导词": "POINT %02d" % number, "标题": text, "说明": ""})
+        return apply_component(snippet, {"Kicker标签": "POINT %02d" % number, "标题": text, "进度": ""})
     if theme_key == "moyu-ticket":
         snippet = select_code(components, 4, 0)
         return apply_component(snippet, {"小节标题": text})
     if theme_key == "moyu-green":
         snippet = select_code(components, 9, 2)
-        return apply_component(snippet, {"小标题": text, "副标题": ""})
+        return apply_component(snippet, {"亮点内容": text, "引导语": ""})
     return component_paragraph(theme_key, components, "【%s】" % text)
 
 
@@ -1114,6 +1143,7 @@ def build_component_section(md_text, title, theme_key):
     headings = [b for b in blocks if b[0] == "heading"]
 
     open_tag, close_tag = component_container(components, theme)
+    open_tag = open_tag[:-1] + ' data-mr-li-writer-source-sha256="%s">' % source_digest(md_text)
     promoted = cover_lead(blocks) if theme_key in {"red-white", "graphite-minimal"} else None
     parts = [open_tag, component_hero(theme_key, components, title, blocks), component_toc(theme_key, components, headings)]
     chapter = 0
@@ -1309,7 +1339,7 @@ def image_block(alt, src, theme):
     caption = ""
     if alt:
         caption = '<p style="font-size:12px;color:%s;text-align:center;margin:0 10px 24px;">%s</p>' % (theme["muted"], leaf("— %s" % alt))
-    return '<section style="background:#FFF;border-radius:12px;padding:6px;border:1px solid %s;box-shadow:0 4px 12px -2px rgba(0,0,0,0.08);margin:0 10px 8px;"><section style="margin:0;border-radius:8px;overflow:hidden;"><span leaf=""><img src="%s" style="max-width:100%%;height:auto;display:block;margin:0 auto;"></span></section></section>%s' % (theme["line"], html.escape(src), caption)
+    return '<section style="background:#FFF;border-radius:12px;padding:6px;border:1px solid %s;box-shadow:0 4px 12px -2px rgba(0,0,0,0.08);margin:0 10px 8px;"><section style="margin:0;border-radius:8px;overflow:hidden;"><span leaf=""><img src="%s" alt="%s" style="max-width:100%%;height:auto;display:block;margin:0 auto;"></span></section></section>%s' % (theme["line"], html.escape(src), html.escape(alt or ""), caption)
 
 
 def hr(theme):
@@ -1370,13 +1400,13 @@ PREVIEW_TEMPLATE = """<!DOCTYPE html>
 <title>__TITLE__ · 公众号排版预览</title>
 <style>
 body{margin:0;background:#eef0f2;font-family:-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif;-webkit-text-size-adjust:100%;}
-.gzh-toolbar{position:fixed;top:0;left:0;right:0;height:54px;background:#ffffff;box-shadow:0 1px 10px rgba(0,0,0,.08);display:flex;align-items:center;justify-content:space-between;padding:0 16px;z-index:99;}
-.gzh-hint{font-size:13px;color:#6b7280;line-height:1.4;}
+.gzh-toolbar{position:sticky;top:0;min-height:54px;box-sizing:border-box;background:#ffffff;box-shadow:0 1px 10px rgba(0,0,0,.08);display:flex;align-items:center;justify-content:space-between;gap:12px;padding:6px 16px;z-index:99;}
+.gzh-hint{font-size:13px;color:#6b7280;line-height:1.4;text-wrap:balance;word-break:keep-all;overflow-wrap:anywhere;}
 .gzh-hint b{color:#111827;}
 .gzh-copy{background:__MAIN__;color:#fff;border:0;border-radius:9px;padding:10px 20px;font-size:14px;font-weight:700;cursor:pointer;box-shadow:0 3px 10px rgba(0,0,0,.16);white-space:nowrap;}
 .gzh-toast{position:fixed;top:66px;left:50%;transform:translateX(-50%);background:#111827;color:#fff;padding:11px 20px;border-radius:10px;font-size:14px;font-weight:600;opacity:0;pointer-events:none;transition:opacity .25s;z-index:100;box-shadow:0 6px 20px rgba(0,0,0,.25);max-width:calc(100% - 32px);box-sizing:border-box;text-align:center;}
 .gzh-toast.show{opacity:1;}
-.gzh-stage{max-width:700px;margin:78px auto 64px;padding:0 8px;}
+.gzh-stage{max-width:700px;margin:24px auto 64px;padding:0 8px;}
 .gzh-sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0;}
 </style>
 </head>
@@ -1444,26 +1474,28 @@ def section_digest(section_html):
     return hashlib.sha256(normalized_section_html(section_html).encode("utf-8")).hexdigest()
 
 
-def write_preview(section_html, out_path, title, theme):
+def preview_output(section_html, out_path, title, theme):
     preview_path = os.path.splitext(out_path)[0] + "-preview.html"
     theme_key = next((key for key, value in THEMES.items() if value is theme), "unknown")
-    page = (
-        PREVIEW_TEMPLATE.replace("__TITLE__", html.escape(title))
-        .replace("__MAIN__", theme["main"])
-        .replace("__THEME__", html.escape(theme_key, quote=True))
-        .replace("__CONTENT_SHA256__", section_digest(section_html))
-        .replace("__CONTENT__", section_html)
+    page = render_template(
+        PREVIEW_TEMPLATE, TITLE=html.escape(title), MAIN=theme.get("button", theme["main"]),
+        THEME=html.escape(theme_key, quote=True),
+        CONTENT_SHA256=section_digest(section_html), CONTENT=section_html,
     )
-    with open(preview_path, "w", encoding="utf-8") as f:
-        f.write(page)
+    return preview_path, page
+
+
+def write_preview(section_html, out_path, title, theme):
+    preview_path, page = preview_output(section_html, out_path, title, theme)
+    write_layout([out_path], [(preview_path, page)])
     return preview_path
 
 
-def validate_file(path):
-    validator = os.path.join(SCRIPT_DIR, "validate_gzh_html.py")
-    if not os.path.isfile(validator):
-        return 0
-    return subprocess.call([sys.executable, validator, path])
+def validate_file(path, section=None):
+    if section is None:
+        with open(path, encoding="utf-8") as f:
+            section = f.read()
+    return report(section, path)
 
 
 def require_task_state(task_state, expected_style):
@@ -1567,13 +1599,14 @@ def main():
     intake_rc = require_task_state(args.task_state, args.theme)
     if intake_rc != 0:
         return intake_rc
+    if args.theme in SPECIAL_THEMES and canonical_style(confirmed_value(args.task_state, "delivery_style")) != "auto":
+        parser.error("任务已指定公众号主题，请按确认的主题排版")
 
     md_path = os.path.abspath(args.md)
     if not os.path.isfile(md_path):
         print("[错误] 文件不存在: %s" % md_path, file=sys.stderr)
         return 1
-    with open(md_path, encoding="utf-8") as f:
-        md_text = f.read()
+    md_text = read_manuscript(md_path)
     warn_process_leaks(md_text)
     warn_commercial_source_exposure(md_text, task_state=args.task_state)
 
@@ -1594,16 +1627,16 @@ def main():
         render_mode = "fallback-preview"
 
     out_path = os.path.abspath(args.output or os.path.splitext(md_path)[0] + "_gzh.html")
-    with open(out_path, "w", encoding="utf-8") as f:
-        f.write(section)
-
-    rc = validate_file(out_path)
+    rc = validate_file(out_path, section)
     if rc != 0:
         return rc
 
     preview = ""
+    outputs = [(out_path, section)]
     if not args.no_preview:
-        preview = write_preview(section, out_path, title, theme)
+        preview, page = preview_output(section, out_path, title, theme)
+        outputs.append((preview, page))
+    write_layout([md_path, args.task_state], outputs)
 
     print("[完成] 公众号主题=%s/%s (%s), 渲染模式=%s" % (theme["name"], theme_key, reason, render_mode))
     print("[输出] 干净正文片段: %s" % out_path)
@@ -1613,4 +1646,7 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except (OSError, ValueError) as exc:
+        sys.exit("[错误] 无法生成公众号 HTML：%s" % exc)

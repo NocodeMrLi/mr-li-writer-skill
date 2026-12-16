@@ -31,3 +31,43 @@ class VerbatimTitleTests(unittest.TestCase):
     def test_no_forced_crop_when_no_compact_sentence(self):
         source = "天还没亮，" + "路上都是雪，" * 8 + "公交车已经来了。"
         self.assertEqual(self.layout(source, "第一班车"), "# 第一班车")
+
+
+class CommissionedTitleTests(unittest.TestCase):
+    source = "https://paper.test/notice\n图书馆周六开门。"
+    brief = "根据链接写一篇公众号文章，标题用《周末去图书馆》"
+    article = "# 周末去图书馆\n\n图书馆周六开门。"
+
+    def test_fixed_title_is_seen_by_editor_not_pasted_in_afterwards(self):
+        from scripts.writer import compose
+
+        for brief in (self.brief, "写一篇通知，标题用《周末去图书馆》"):
+            with self.subTest(brief=brief):
+                seen = {}
+                def respond(stage, prompt):
+                    seen[stage] = prompt
+                    return {"draft": "# 另拟的标题\n\n图书馆周六开门。", "edit": "[]", "check": "OK",
+                            "audit": '{"checks":["题目","正文"],"edits":[]}'}[stage]
+                self.assertEqual(compose(brief, self.source, respond, pre_read=False), self.article)
+                self.assertIn(self.article, seen.get("audit") or seen["check"])
+
+    def test_review_cannot_silently_replace_an_assigned_title(self):
+        from scripts.writer import compose, revise_story
+
+        revised = self.article.replace("周末去图书馆", "出发吧")
+        with self.assertRaisesRegex(ValueError, "指定标题"):
+            revise_story(self.brief, self.source, self.article, "正文更简短一些", lambda *_: revised)
+        with self.assertRaisesRegex(ValueError, "指定标题"):
+            compose(self.brief, self.source, Mock(side_effect=[
+                self.article, '{"checks":["改题","正文"],"edits":[{"old":"周末去图书馆","new":"出发吧"}]}',
+                '{"checks":["题目","正文"],"edits":[]}'
+            ]), pre_read=False)
+
+    def test_only_the_commission_can_set_a_headline(self):
+        from scripts.spoken_copy import requested_title
+
+        for brief in ("小标题用《开门》", "原标题是《开门》", "标题不要用《开门》",
+                      "原文的标题是《开门》", "副标题为“开门”", "不要把标题定为《开门》"):
+            with self.subTest(brief=brief):
+                self.assertEqual(requested_title(brief), "")
+        self.assertEqual(requested_title("原标题是《关门》，新标题用《开门》"), "开门")

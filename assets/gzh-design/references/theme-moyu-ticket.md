@@ -72,7 +72,7 @@
 
 ```html
 <section style="background:#fffef8;border:2px solid #1a1a1a;box-shadow:4px 4px 0 #1a1a1a;margin-bottom:32px;">
-  <section style="background:#059669;padding:12px 20px;display:flex;justify-content:space-between;align-items:center;">
+  <section style="background:#047D59;padding:12px 20px;display:flex;justify-content:space-between;align-items:center;">
     <section style="color:#fffef8;font-size:11px;letter-spacing:4px;font-weight:600;"><span leaf="">{{头部标签}}</span></section>
     <!-- optional-editorial -->
     <section style="color:#fffef8;font-size:11px;letter-spacing:2px;"><span leaf="">★★★★★</span></section>
@@ -97,17 +97,17 @@
       </section>
       <!-- /optional-editorial -->
       <section style="display:flex;gap:8px;margin-top:16px;flex-wrap:wrap;">
-        <section style="display:inline-block;min-width:44px;text-align:center;font-size:10px;line-height:1.4;color:#059669;border:1px solid #059669;padding:4px 10px;word-break:keep-all;overflow-wrap:normal;"><span leaf="">{{#标签1}}</span></section>
-        <section style="display:inline-block;min-width:44px;text-align:center;font-size:10px;line-height:1.4;color:#059669;border:1px solid #059669;padding:4px 10px;word-break:keep-all;overflow-wrap:normal;"><span leaf="">{{#标签2}}</span></section>
-        <section style="display:inline-block;min-width:44px;text-align:center;font-size:10px;line-height:1.4;color:#059669;border:1px solid #059669;padding:4px 10px;word-break:keep-all;overflow-wrap:normal;"><span leaf="">{{#标签3}}</span></section>
+        <section style="display:inline-block;min-width:44px;text-align:center;font-size:10px;line-height:1.4;color:#047D59;border:1px solid #059669;padding:4px 10px;word-break:keep-all;overflow-wrap:normal;"><span leaf="">{{#标签1}}</span></section>
+        <section style="display:inline-block;min-width:44px;text-align:center;font-size:10px;line-height:1.4;color:#047D59;border:1px solid #059669;padding:4px 10px;word-break:keep-all;overflow-wrap:normal;"><span leaf="">{{#标签2}}</span></section>
+        <section style="display:inline-block;min-width:44px;text-align:center;font-size:10px;line-height:1.4;color:#047D59;border:1px solid #059669;padding:4px 10px;word-break:keep-all;overflow-wrap:normal;"><span leaf="">{{#标签3}}</span></section>
       </section>
     </section>
     <section style="width:48px;padding:14px 4px;display:flex;flex-direction:column;align-items:center;justify-content:space-between;background:#F0FDF4;">
       <section style="text-align:center;">
-        <section style="font-size:7px;color:#999;letter-spacing:1px;"><span leaf="">NO.</span></section>
-        <section style="font-size:18px;font-weight:900;color:#059669;"><span leaf="">{{编号}}</span></section>
+        <section style="font-size:7px;color:#707070;letter-spacing:1px;"><span leaf="">NO.</span></section>
+        <section style="font-size:18px;font-weight:900;color:#047D59;"><span leaf="">{{编号}}</span></section>
       </section>
-      <section style="writing-mode:vertical-rl;font-size:9px;color:#888;letter-spacing:2px;"><span leaf="">{{竖排文字}}</span></section>
+      <section style="writing-mode:vertical-rl;font-size:9px;color:#707070;letter-spacing:2px;"><span leaf="">{{竖排文字}}</span></section>
       <!-- optional-editorial -->
       <section style="text-align:center;">
         <section style="font-size:7px;color:#999;letter-spacing:1px;"><span leaf="">GRADE</span></section>
@@ -122,8 +122,8 @@
     <section style="flex:1;border-top:2px dashed #A7F3D0;"><span leaf=""><br></span></section>
   </section>
   <section style="padding:10px 20px;display:flex;justify-content:space-between;align-items:center;">
-    <section style="font-size:10px;color:#999;letter-spacing:1px;"><span leaf="">VALID FOR ONE READ</span></section>
-    <section style="font-size:10px;color:#999;letter-spacing:1px;"><span leaf="">ADMIT ONE 🎫</span></section>
+    <section style="font-size:10px;color:#707070;letter-spacing:1px;"><span leaf="">VALID FOR ONE READ</span></section>
+    <section style="font-size:10px;color:#707070;letter-spacing:1px;"><span leaf="">ADMIT ONE 🎫</span></section>
   </section>
 </section>
 ```
@@ -139,9 +139,9 @@
 ```html
 <section style="margin-bottom:32px;padding:0 20px;">
   <section style="display:flex;align-items:center;gap:12px;margin-bottom:24px;padding-bottom:12px;border-bottom:2px solid #1a1a1a;">
-    <section style="background:#059669;color:#fff;font-size:12px;font-weight:800;padding:6px 12px;letter-spacing:2px;"><span leaf="">{{编号}}</span></section>
+    <section style="background:#047D59;color:#fff;font-size:12px;font-weight:800;padding:6px 12px;letter-spacing:2px;"><span leaf="">{{编号}}</span></section>
     <section style="font-size:18px;font-weight:800;color:#1a1a1a;letter-spacing:1px;"><span leaf="">{{标题}}</span></section>
-    <section style="font-size:12px;color:#888;"><span leaf="">/ {{副标题}}</span></section>
+    <section style="font-size:12px;color:#666;"><span leaf="">/ {{副标题}}</span></section>
   </section>
 
   <!-- 本章节正文内容放在这里 -->

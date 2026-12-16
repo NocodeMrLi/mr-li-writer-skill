@@ -87,7 +87,7 @@
 
 ```html
 <section style="padding:0 10px 32px;">
-  <p style="font-size:14px;color:#9CA3AF;margin:0 0 14px;letter-spacing:1px;">
+  <p style="font-size:14px;color:#646b78;margin:0 0 14px;letter-spacing:1px;">
     <span leaf="">📌 本文看点</span>
   </p>
   <section style="display:flex;justify-content:space-between;align-items:stretch;">

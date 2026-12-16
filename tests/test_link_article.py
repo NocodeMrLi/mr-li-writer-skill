@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 
 from scripts.read_article import extract, select_paragraphs
-from scripts.validate_task_intake import link_text_request
+from scripts.validate_task_intake import detect_prompt_platform_choice, link_text_request
 
 ROOT = Path(__file__).resolve().parents[1]
 URL = "https://example.org/2026/story"
@@ -54,6 +54,22 @@ class ArticleInput(unittest.TestCase):
             self.assertFalse(link_text_request(URL + " " + x), x)
         self.assertFalse(link_text_request("https://example.org/写公众号文章"))
         self.assertFalse(link_text_request("帮我写一篇公众号文章"))
+
+    def test_link_to_original_and_long_commentary_uses_chat_only(self):
+        for task in ("写一篇公众号长篇原创深度评论", "写篇公众号原创文章",
+                     "创作一篇微信公众号深度评论", "写篇公众号长篇文章"):
+            brief = URL + " 根据链接" + task
+            with self.subTest(task=task):
+                self.assertTrue(link_text_request(brief))
+                self.assertEqual(detect_prompt_platform_choice(brief), ("公众号", task))
+                for modifier in ("，排版", "，先给我看提纲", "，发到公众号", "，发到微信公众号", "，另写篇知乎回答"):
+                    self.assertFalse(link_text_request(brief + modifier))
+                self.assertFalse(link_text_request(URL + " 不要" + task))
+
+    def test_comment_section_or_feature_is_not_an_article_request(self):
+        for phrase in ("写公众号评论区的留言", "写篇公众号深度评论区观察", "写篇公众号原创功能介绍"):
+            self.assertFalse(link_text_request(URL + " " + phrase))
+            self.assertEqual(detect_prompt_platform_choice(phrase), ("", ""))
 
     def test_single_article_link_and_actual_writing_intent(self):
         request = " 帮我写一篇公众号文章"

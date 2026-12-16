@@ -86,7 +86,7 @@ def extract_docx(path):
                 rows.append("| " + " | ".join(cells) + " |")
             if rows and table.rows[0].cells:
                 separator = "|" + " --- |" * len(table.rows[0].cells)
-                out.extend([rows[0], separator, *rows[1:]])
+                out.append("\n".join([rows[0], separator, *rows[1:]]))
 
     image_parts = [
         part
@@ -104,10 +104,15 @@ def extract_docx(path):
                 try:
                     text = ocr_image(image_path)
                 except SystemExit as exc:
-                    if int(exc.code or 0) == 2:
+                    if exc.code == 2:
                         out.append("\n[图片 OCR 已跳过：缺少 OCR 依赖；上方 DOCX 文字已保留。]")
                         break
                     raise
+                except Exception as exc:
+                    # OCR backends raise different errors for damaged or
+                    # unsupported media. One image must not discard the rest.
+                    out.append("\n[图片 %d OCR 失败（%s），请核对原图。]" % (index, type(exc).__name__))
+                    continue
                 out.append("\n--- 图片 %d ---" % index)
                 out.append(text if text else "(未识别到文字)")
 
@@ -130,10 +135,10 @@ def extract_image(path):
 
 
 def apply_redactions(text, terms):
-    for term in terms:
-        if term:
-            text = text.replace(term, "[已按要求脱敏]")
-    return text
+    ordered = sorted({term for term in terms if term}, key=len, reverse=True)
+    if not ordered:
+        return text
+    return re.sub("|".join(map(re.escape, ordered)), "[已按要求脱敏]", text)
 
 
 def parse_args():
@@ -164,21 +169,24 @@ def main():
     exit_code = 0
     for raw_path in args.paths:
         path = os.path.abspath(raw_path)
+        label = apply_redactions(path, args.redact_term)
         if not os.path.isfile(path):
-            sys.stderr.write("[警告] 文件不存在，已跳过: %s\n" % path)
-            exit_code = 1
+            sys.stderr.write("[警告] 文件不存在，已跳过: %s\n" % label)
+            exit_code = max(exit_code, 1)
             continue
         print("=" * 20)
-        print("[文件] %s" % path)
+        print("[文件] %s" % label)
         print("=" * 20)
         try:
             text = apply_redactions(extract_path(path), args.redact_term)
             print(text)
-        except SystemExit:
-            raise
+        except SystemExit as exc:
+            if exc.code != 2:
+                raise
+            exit_code = 2
         except Exception as exc:
-            sys.stderr.write("[错误] 处理失败 %s: %s\n" % (path, exc))
-            exit_code = 1
+            sys.stderr.write("[错误] 处理失败 %s: %s\n" % (label, apply_redactions(str(exc), args.redact_term)))
+            exit_code = max(exit_code, 1)
         print()
     sys.exit(exit_code)
 

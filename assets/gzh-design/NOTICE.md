@@ -20,3 +20,8 @@ See `assets/gzh-design/LICENSE` for the full AGPL-3.0 license text.
 On 2026-12-14, Mr.Li Writer marked optional editorial material in the
 ticket cover, balanced the ticket and olive cover titles, and revised
 the builder and validator to preserve manuscript text and attribution.
+
+On 2026-12-16, Mr.Li Writer adjusted text contrast in the green, ticket,
+olive, graphite and red themes, improved the mobile preview toolbar and image alt text,
+fixed empty contents cards and link formatting, and updated the builder
+and validator to keep previews tied to the source.

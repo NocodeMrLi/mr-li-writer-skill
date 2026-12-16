@@ -71,7 +71,7 @@
       <span style="width:8px;height:8px;background:#1e1f23;border-radius:50%;display:inline-block;overflow:hidden;vertical-align:middle;font-size:0;line-height:0;"><span leaf="">&nbsp;</span></span>
       <span style="font-size:10px;font-weight:700;letter-spacing:3px;color:#65675e;"><span leaf="">{{内刊标签}}</span></span>
       <span style="flex:1;height:1px;background:#bfc1b7;display:inline-block;overflow:hidden;vertical-align:middle;font-size:0;line-height:0;"><span leaf="">&nbsp;</span></span>
-      <span style="font-size:10px;color:#9ea096;font-weight:500;font-variant-numeric:tabular-nums;"><span leaf="">{{日期}}</span></span>
+      <span style="font-size:10px;color:#65675e;font-weight:500;font-variant-numeric:tabular-nums;"><span leaf="">{{日期}}</span></span>
     </section>
     <section style="display:flex;align-items:stretch;justify-content:center;gap:12px;">
       <section style="flex:1;min-width:0;">
@@ -93,7 +93,7 @@
           <path d="M28 40 Q32 44 36 40" fill="none" stroke="#4d4f46" stroke-width="1.5"></path>
           <path d="M12 34 L8 28 M52 34 L56 28" stroke="#bfc1b7" stroke-width="2" stroke-linecap="round"></path>
         </svg>
-        <span style="font-size:8px;font-weight:700;color:#9ea096;letter-spacing:1px;margin-top:4px;"><span leaf="">DOODLE</span></span>
+        <span style="font-size:8px;font-weight:700;color:#65675e;letter-spacing:1px;margin-top:4px;"><span leaf="">DOODLE</span></span>
       </section>
     </section>
   </section>
@@ -123,7 +123,7 @@
     <section style="display:flex;align-items:center;gap:14px;">
       <section style="text-align:center;flex-shrink:0;">
         <p style="margin:0;font-size:24px;font-weight:800;color:#23251d;line-height:1;letter-spacing:-2px;"><span leaf="">{{编号}}</span></p>
-        <p style="margin:0;font-size:8px;font-weight:700;color:#9ea096;letter-spacing:2px;"><span leaf="">PART</span></p>
+        <p style="margin:0;font-size:8px;font-weight:700;color:#65675e;letter-spacing:2px;"><span leaf="">PART</span></p>
       </section>
       <span style="width:1px;height:36px;background:#bfc1b7;flex-shrink:0;display:inline-block;overflow:hidden;vertical-align:middle;font-size:0;line-height:0;"><span leaf="">&nbsp;</span></span>
       <section>
@@ -244,9 +244,9 @@
 <section style="margin-top:24px;">
   <section style="font-family:'IBM Plex Sans',-apple-system,sans-serif;">
     <section style="display:flex;align-items:flex-end;gap:12px;flex-wrap:wrap;border-bottom:1px solid #bfc1b7;padding-bottom:10px;">
-      <span style="font-size:10px;font-weight:800;letter-spacing:3px;color:#ed7b2f;text-transform:uppercase;"><span leaf="">{{Kicker标签}}</span></span>
+      <span style="font-size:10px;font-weight:800;letter-spacing:3px;color:#B05313;text-transform:uppercase;"><span leaf="">{{Kicker标签}}</span></span>
       <span style="font-size:18px;font-weight:800;color:#23251d;line-height:1.2;"><span leaf="">{{标题}}</span></span>
-      <span style="margin-left:auto;font-size:10px;color:#9ea096;font-variant-numeric:tabular-nums;"><span leaf="">{{进度}}</span></span>
+      <span style="margin-left:auto;font-size:10px;color:#65675e;font-variant-numeric:tabular-nums;"><span leaf="">{{进度}}</span></span>
     </section>
   </section>
 </section>

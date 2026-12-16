@@ -67,6 +67,8 @@ python3 scripts/build_html.py <平台原文> -o article.html --platform <平台>
 python3 scripts/validate_delivery_bundle.py <交付目录> --platform <平台> --layout --task-state <任务状态.json>
 ```
 
+知乎 HTML 预览、小红书手机卡片和博客静态 HTML 等已确认的排版样式，会自动要求两份 HTML。新版脚本生成的成对文件会记录原稿摘要。修改平台原稿后要重新排版，核对复制内容，再按本次文件重新取得附件回执。对没有摘要的旧文件与自定义页面，发送前逐项对照正文。
+
 ## 四、公众号固定四件套
 
 公众号完成写作与排版后，以下四件全部必选，不得按模型判断省略：

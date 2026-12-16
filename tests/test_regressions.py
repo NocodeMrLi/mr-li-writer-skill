@@ -2240,15 +2240,17 @@ class ReadmeDocumentationTests(unittest.TestCase):
         source = ROOT / "promo-video/scripts/generate-promo-video.js"
         output = ROOT / "promo-video/out/mr-li-writer-promo-silent.mp4"
         self.assertTrue(source.exists(), "宣传视频生成器源码缺失")
-        source_check = subprocess.run(
-            ["git", "check-ignore", "-q", str(source)],
-            cwd=ROOT,
-        )
-        output_check = subprocess.run(
-            ["git", "check-ignore", "-q", str(output)],
-            cwd=ROOT,
-        )
-        self.assertNotEqual(source_check.returncode, 0)
+        # Test the shipped .gitignore even in an unpacked skill. A parent
+        # checkout may ignore the entire installation directory, while an
+        # existing Git index can hide a rule that would exclude new sources.
+        with tempfile.TemporaryDirectory() as git_dir:
+            subprocess.run(["git", "init", "--bare", "-q", git_dir], check=True)
+            check = ["git", "--git-dir", git_dir, "--work-tree", str(ROOT),
+                     "-c", "core.excludesFile=" + str(pathlib.Path(git_dir) / "empty"),
+                     "check-ignore", "--no-index", "-q"]
+            source_check = subprocess.run([*check, str(source)], cwd=ROOT)
+            output_check = subprocess.run([*check, str(output)], cwd=ROOT)
+        self.assertEqual(source_check.returncode, 1)
         self.assertEqual(output_check.returncode, 0)
 
     def test_readme_documents_four_artifacts_and_runnable_checks(self):

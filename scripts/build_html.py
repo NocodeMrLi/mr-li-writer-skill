@@ -15,17 +15,26 @@ build_html.py - Markdown 内容 -> 平台 HTML / 复制预览 HTML
 import argparse
 import html
 import os
-import random
 import re
 import subprocess
 import sys
 
 try:
+    from layout_support import (
+        ORDERED_PREFIX, confirmed_value, read_manuscript, render_links, render_template, render_with_code,
+        source_digest, split_table_row, write_layout,
+    )
     from reader_text import process_leaks
     from source_governance import compile_named_source_regex, has_commercial_source_exposure, source_role_names
+    from validate_task_intake import platform_key
 except ImportError:
+    from scripts.layout_support import (
+        ORDERED_PREFIX, confirmed_value, read_manuscript, render_links, render_template, render_with_code,
+        source_digest, split_table_row, write_layout,
+    )
     from scripts.reader_text import process_leaks
     from scripts.source_governance import compile_named_source_regex, has_commercial_source_exposure, source_role_names
+    from scripts.validate_task_intake import platform_key
 
 DEFAULT_THEME = "auto"
 SPECIAL_THEMES = {"auto", "random"}
@@ -82,12 +91,20 @@ def warn_commercial_source_exposure(text, label="正文", task_state=""):
 
 def render_inline(text):
     """行内元素: 转义后处理 加粗 / 斜体 / 行内代码 / 链接"""
+    def markup(value):
+        return render_with_code(value, render_markup, lambda code: "<code>%s</code>" % html.escape(code))
+
+    def anchor(label, url):
+        return '<a href="%s" target="_blank" rel="noopener">%s</a>' % (html.escape(url), label)
+
+    return render_links(text, markup, anchor)
+
+
+def render_markup(text):
     text = html.escape(text)
     text = text.replace("&lt;br&gt;", "<br>")
     text = re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", text)
     text = re.sub(r"(?<!\*)\*([^*]+?)\*(?!\*)", r"<em>\1</em>", text)
-    text = re.sub(r"\[([^\]]+)\]\((https?://[^)]+)\)", r'<a href="\2" target="_blank" rel="noopener">\1</a>', text)
-    text = re.sub(r"`([^`]+?)`", r"<code>\1</code>", text)
     return text
 
 
@@ -100,15 +117,6 @@ def render_image(alt, src):
 
 def is_table_sep(line):
     return bool(re.match(r"^\s*\|?[\s:|-]+\|[\s:|-]*$", line)) and "-" in line
-
-
-def split_table_row(line):
-    line = line.strip()
-    if line.startswith("|"):
-        line = line[1:]
-    if line.endswith("|"):
-        line = line[:-1]
-    return [c.strip() for c in line.split("|")]
 
 
 def md_to_html(md_text):
@@ -151,9 +159,12 @@ def md_to_html(md_text):
             continue
 
         # 图片: 支持 http(s) 与相对路径，如 ![说明](assets/a.svg)
-        m_img = re.match(r"^!\[([^\]]*)\]\(([^)]+)\)$", stripped)
+        m_img = re.match(r"^!\[([^\]]*)\]\(([^)]+)\)", stripped)
         if m_img:
             out.append(render_image(m_img.group(1).strip(), m_img.group(2).strip()))
+            tail = stripped[m_img.end():].strip()
+            if tail:
+                out.append("<p>%s</p>" % render_inline(tail))
             i += 1
             continue
 
@@ -201,10 +212,10 @@ def md_to_html(md_text):
             continue
 
         # 有序列表
-        if re.match(r"^\d+[.、)]\s*", stripped):
+        if ORDERED_PREFIX.match(stripped):
             items = []
-            while i < n and re.match(r"^\d+[.、)]\s*", lines[i].strip()):
-                items.append(re.sub(r"^\d+[.、)]\s*", "", lines[i].strip()))
+            while i < n and ORDERED_PREFIX.match(lines[i].strip()):
+                items.append(ORDERED_PREFIX.sub("", lines[i].strip()))
                 i += 1
             out.append("<ol>" + "".join("<li>%s</li>" % render_inline(x) for x in items) + "</ol>")
             continue
@@ -215,7 +226,8 @@ def md_to_html(md_text):
         while (
             i < n
             and lines[i].strip()
-            and not re.match(r"^(#{1,6}\s|[-*]\s|\d+[.、)]\s*|>|-{3,}$|={3,}$)", lines[i].strip())
+            and not ORDERED_PREFIX.match(lines[i].strip())
+            and not re.match(r"^(#{1,6}\s|[-*]\s|>|```|!\[|-{3,}$|={3,}$|\*{3,}$)", lines[i].strip())
             and "|" not in lines[i]
         ):
             buf.append(lines[i].strip())
@@ -254,14 +266,26 @@ def titles_match(left, right):
     return bool(left_norm and right_norm and left_norm == right_norm)
 
 
+def plain_inline(text):
+    text = re.sub(r"!\[([^\]]*)\]\([^)]+\)", r"\1", text)
+    text = re.sub(r"\[([^\]]+)\]\((?:https?://)?[^)]+\)", r"\1", text)
+    text = re.sub(r"\*\*([^*]+)\*\*", r"\1", text)
+    text = re.sub(r"(?<![a-zA-Z0-9_])__([^_]+)__(?![a-zA-Z0-9_])", r"\1", text)
+    text = re.sub(r"(?<!\*)\*([^*]+)\*(?!\*)", r"\1", text)
+    text = re.sub(r"(?<![a-zA-Z0-9_])_([^_]+)_(?![a-zA-Z0-9_])", r"\1", text)
+    return text.replace("<br>", "\n").replace("<br/>", "\n").replace("<br />", "\n")
+
+
 def markdown_to_plain_text(md_text):
     """Convert Markdown source into publishable plain text for native platforms."""
     lines = md_text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
     out = []
     in_code = False
+    in_table = False
     previous_blank = True
-    for raw in lines:
+    for index, raw in enumerate(lines):
         line = raw.strip()
+        in_table = "|" in line and (in_table or index + 1 < len(lines) and is_table_sep(lines[index + 1]))
 
         if line.startswith("```"):
             in_code = not in_code
@@ -284,19 +308,12 @@ def markdown_to_plain_text(md_text):
                 line = heading.group(1).strip()
             line = re.sub(r"^>\s*", "", line)
             line = re.sub(r"^[-*]\s+", "• ", line)
-            line = re.sub(r"^(\d+)[、.)]\s*", r"\1. ", line)
-            if "|" in line:
+            line = ORDERED_PREFIX.sub(r"\1. ", line)
+            if in_table:
                 cells = [cell.strip() for cell in split_table_row(line) if cell.strip()]
                 if len(cells) > 1:
                     line = " / ".join(cells)
-            line = re.sub(r"!\[([^\]]*)\]\([^)]+\)", r"\1", line)
-            line = re.sub(r"\[([^\]]+)\]\((?:https?://)?[^)]+\)", r"\1", line)
-            line = re.sub(r"`([^`]+)`", r"\1", line)
-            line = re.sub(r"\*\*([^*]+)\*\*", r"\1", line)
-            line = re.sub(r"__([^_]+)__", r"\1", line)
-            line = re.sub(r"(?<!\*)\*([^*]+)\*(?!\*)", r"\1", line)
-            line = re.sub(r"(?<!_)_([^_]+)_(?!_)", r"\1", line)
-            line = line.replace("<br>", "\n").replace("<br/>", "\n").replace("<br />", "\n")
+            line = render_with_code(line, plain_inline, str)
 
         if line:
             out.append(line)
@@ -328,15 +345,15 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility;}
   box-shadow:0 1px 0 rgba(255,255,255,.08);}
 .toolbar .tip{opacity:.75;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 .toolbar button{border:1px solid rgba(255,255,255,.22);border-radius:5px;padding:7px 11px;
-  font-size:13px;cursor:pointer;background:#b8860b;color:#fff;transition:background .15s,transform .15s;}
-.toolbar button:hover{background:#d09b22;}
+  font-size:13px;cursor:pointer;background:#8c6508;color:#fff;transition:background .15s,transform .15s;}
+.toolbar button:hover{background:#956d10;}
 .toolbar button.ghost{background:transparent;color:#eee;}
 .toolbar button.ghost:hover{background:rgba(255,255,255,.1);}
 .toolbar button:active{transform:scale(.97);}
 .article img{display:block;max-width:100%;height:auto;margin:24px auto;border-radius:6px;}
 .article figure{margin:24px 0;text-align:center;}
 .article figure img{margin:0 auto 8px;}
-.article figcaption{font-size:13px;line-height:1.6;color:#7a7f87;}
+.article figcaption{font-size:13px;line-height:1.6;color:#6b7078;}
 .article pre{overflow:auto;margin:24px 0;padding:16px;border-radius:6px;background:#202124;color:#f3f3f3;
   font:13px/1.65 Consolas,Menlo,monospace;}
 .article table{width:100%;border-collapse:collapse;table-layout:fixed;margin:22px 0;}
@@ -436,9 +453,10 @@ body{margin:0;color:#212322;font:15px/1.7 -apple-system,BlinkMacSystemFont,"Ping
 .avatar{width:34px;height:34px;border-radius:50%;background:linear-gradient(135deg,#dff7e8,#ffe9ef);}
 .meta{font-size:13px;font-weight:700;color:#252725;}
 .note-body{padding:18px 20px 22px;}
-.note-body h1{margin:0 0 12px;font-size:23px;line-height:1.25;letter-spacing:0;font-weight:800;color:#1f2320;}
+.note-body h1{margin:0 0 12px;font-size:23px;line-height:1.25;letter-spacing:0;font-weight:800;color:#1f2320;text-wrap:balance;overflow-wrap:anywhere;}
 .note-body h2,.note-body h3{margin:20px 0 8px;font-size:16px;line-height:1.45;color:#1f2320;}
 .note-body p{margin:0 0 12px;white-space:pre-wrap;}
+.note-body img{max-width:100%;height:auto;}
 .note-body ul,.note-body ol{margin:8px 0 14px;padding-left:1.25em;}
 .note-body li{margin:5px 0;}
 .note-body strong{font-weight:800;}
@@ -542,19 +560,17 @@ def list_delivery_styles():
 def resolve_delivery_style(delivery_style, platform="", mode="", content_goal=""):
     if delivery_style != "auto":
         return delivery_style, "manual"
-    platform_text = platform.lower()
-    mode_text = mode.lower()
-    goal_text = content_goal.lower()
-    if "公众号" in platform or "微信" in platform:
-        return "gzh-article", "auto:platform"
-    if "小红书" in platform or "xiaohongshu" in platform_text or "xhs" in platform_text or mode_text == "xiaohongshu-note":
+    platform_styles = {
+        "公众号": "gzh-article", "小红书": "xhs-note", "知乎": "zhihu-answer",
+        "官网/网页": "web-article", "个人博客": "blog-post",
+    }
+    selected = platform_styles.get(platform_key(platform))
+    if selected:
+        return selected, "auto:platform"
+    if mode.lower() == "xiaohongshu-note":
         return "xhs-note", "auto:platform"
-    if "知乎" in platform:
-        return "zhihu-answer", "auto:platform"
-    if "官网" in platform or "网页" in platform or "seo" in goal_text or "geo" in goal_text:
+    if "seo" in content_goal.lower() or "geo" in content_goal.lower():
         return "web-article", "auto:platform/content-goal"
-    if "博客" in platform:
-        return "blog-post", "auto:platform"
     return "article-html", "auto:platform"
 
 
@@ -672,19 +688,15 @@ def main():
     if intake_rc != 0:
         sys.exit(intake_rc)
 
-    with open(md_path, "r", encoding="utf-8") as f:
-        md_text = f.read()
-    warn_process_leaks(md_text)
-    warn_commercial_source_exposure(md_text, task_state=args.task_state)
-
-    lead_h1, md_without_lead_h1 = split_leading_h1(md_text)
-    title = args.title or lead_h1 or os.path.splitext(os.path.basename(md_path))[0]
+    platform = args.platform.strip() or confirmed_value(args.task_state, "platform")
     delivery_style, delivery_reason = resolve_delivery_style(
         args.delivery_style,
-        platform=args.platform,
+        platform=platform,
         mode=args.mode,
         content_goal=args.content_goal,
     )
+    if platform_key(platform) != "未知平台" and delivery_style != resolve_delivery_style("auto", platform)[0]:
+        parser.error("命令交付样式与发布平台不一致")
 
     if delivery_style == "gzh-article":
         if args.theme in SPECIAL_THEMES and not args.auto_theme_ok:
@@ -702,6 +714,11 @@ def main():
         return_code = run_gzh_builder(args)
         sys.exit(return_code)
 
+    md_text = read_manuscript(md_path)
+    warn_process_leaks(md_text)
+    warn_commercial_source_exposure(md_text, task_state=args.task_state)
+    lead_h1, md_without_lead_h1 = split_leading_h1(md_text)
+    title = args.title or lead_h1 or os.path.splitext(os.path.basename(md_path))[0]
     render_md = md_text
     if delivery_style != "xhs-note" and lead_h1 and titles_match(lead_h1, title):
         render_md = md_without_lead_h1
@@ -712,25 +729,20 @@ def main():
 
     if delivery_style == "xhs-note":
         plain_text = markdown_to_plain_text(md_text)
-        page = (XHS_HTML_TEMPLATE
-                .replace("__TITLE__", html.escape(title))
-                .replace("__BODY__", body)
-                .replace("__PLAIN_TEXT__", embed_plain_text(plain_text)))
+        page = render_template(
+            XHS_HTML_TEMPLATE, TITLE=html.escape(title), BODY=body, PLAIN_TEXT=embed_plain_text(plain_text),
+        )
     else:
-        page = (HTML_TEMPLATE
-                .replace("__TITLE__", html.escape(title))
-                .replace("__CSS__", BASE_CSS_FALLBACK)
-                .replace("__BODY__", body))
+        page = render_template(HTML_TEMPLATE, TITLE=html.escape(title), CSS=BASE_CSS_FALLBACK, BODY=body)
 
     if args.emit_pair:
         preview_path = preview_path_for(out_path)
-        with open(out_path, "w", encoding="utf-8") as f:
-            f.write(clean_page_from_preview(page))
-        with open(preview_path, "w", encoding="utf-8") as f:
-            f.write(page)
+        marker = '<meta name="mr-li-writer-source-sha256" content="%s">' % source_digest(md_text)
+        page = page.replace("</head>", marker + "\n</head>", 1)
+        outputs = [(out_path, clean_page_from_preview(page)), (preview_path, page)]
     else:
-        with open(out_path, "w", encoding="utf-8") as f:
-            f.write(page)
+        outputs = [(out_path, page)]
+    write_layout([md_path, args.task_state], outputs)
 
     print("[完成] 交付样式=%s (%s)" % (delivery_style, delivery_reason))
     if args.theme != "auto":
@@ -741,4 +753,7 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except (OSError, ValueError) as exc:
+        sys.exit("[错误] 无法生成 HTML：%s" % exc)

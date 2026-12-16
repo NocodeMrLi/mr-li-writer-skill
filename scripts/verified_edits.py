@@ -9,6 +9,10 @@ else:
     from newsroom import QUOTED_TEXT, has_heading_and_body, missing_article
 
 
+class AddedClaim(ValueError):
+    """An edit introduces a number or quotation, possibly across a seam."""
+
+
 _HEADING = re.compile(r"^[ \t]{0,3}(#{1,6})(?:[ \t]+|$)(.*)$", re.M)
 # Compare equivalent counting units, never transliterate the copy or its quotations.
 _COUNTING_FORMS = str.maketrans("歲時萬億個項張輛單臺筆點兩分鐘", "岁时万亿个项张辆单台笔点两分钟")
@@ -26,6 +30,9 @@ def _claims(text):
     counted = text.translate(_COUNTING_FORMS)
     counted = re.sub(r"(?<=[跟和比与])(?:前|上|后|下)一次(?=[相一比，。]|$)", "那回", counted)
     counted = re.sub(r"同一[个张辆箱单台笔份趟]", "同一", counted)
+    # An indefinite article introducing a thought does not assert a measured
+    # quantity. Keep the check for enumerations, actual objects and quotations.
+    counted = re.sub(r"(?<![零一二两三四五六七八九十百千万第每仅只])一个(?=(?:自然的|朴素的)?(?:疑问|想法|问题|理由)(?:是|随之而来)|例子[。，！？])", "", counted)
     values = Counter(_AMOUNT.findall(counted))
     values.update(QUOTED_TEXT.findall(text))
     values.update(_EXTRA_QUOTED_TEXT.findall(text))
@@ -76,11 +83,20 @@ def apply_edits(article, edits, *, keep=()):
             raise ValueError(f"第{index}处在原稿多次出现 {_excerpt(old)}"
                              f"（首尾在第{_line(article, start)}、{_line(article, last)}行），请补足上下文")
         end = start + len(old)
-        if not new.strip() and any(
-            start < right and left < end and (left < start or end < right)
-            for left, right in quote_spans
-        ):
-            raise ValueError(f"第{index}处（原稿第{_line(article, start)}行）会截断引语，请保留或整处删除")
+        for left, right in quote_spans:
+            if end <= left or right <= start or (start <= left and right <= end):
+                continue
+            # A replacement that straddles a quotation must preserve the
+            # quoted part at the same edge, even if the rest is rewritten.
+            if left < start and end < right:
+                intact = new == old
+            elif left < start:
+                intact = new.startswith(article[start:right])
+            else:
+                intact = new.endswith(article[left:end])
+            if not intact:
+                error = AddedClaim if new.strip() else ValueError
+                raise error(f"第{index}处（原稿第{_line(article, start)}行）会改写或截断引语，请保留或整处删除")
         # Removing the predicate through the terminator can accidentally
         # splice the beginning of one sentence to the next.
         if not new.strip() and re.search(r"[。！？]$", old) and not old.startswith(("\n", "\r")):
@@ -93,7 +109,7 @@ def apply_edits(article, edits, *, keep=()):
         added = _claims(new) - _claims(old)
         if added:
             conflicts = "、".join(_excerpt(item) for item in list(added)[:4])
-            raise ValueError(f"第{index}处（原稿第{_line(article, start)}行）"
+            raise AddedClaim(f"第{index}处（原稿第{_line(article, start)}行）"
                              f"将 {_excerpt(old)} 改成 {_excerpt(new)}，新增数字或引语 {conflicts}。"
                              "即使别段提过也不能移入。请核对来源，原说法准确才保留，否则删去错误或多余的复述，别重复提交此改法")
         spans.append((start, end, new, index))
@@ -134,29 +150,32 @@ def apply_edits(article, edits, *, keep=()):
     added = _claims(candidate) - _claims(article)
     if added:
         item = next(iter(added))
-        raise ValueError(f"拼接后数字或引语增加，改后第{_line(candidate, candidate.index(item))}行"
-                         f"首次出现 {_excerpt(item)}，请连同相邻文字核对")
+        offset = candidate.find(item)
+        if offset < 0:
+            offset = candidate.translate(_COUNTING_FORMS).find(item)
+        location = f"改后第{_line(candidate, offset)}行" if offset >= 0 else "改后"
+        raise AddedClaim(f"拼接后数字或引语增加，{location}首次出现 {_excerpt(item)}，请连同相邻文字核对")
     return candidate
 
 
 # Ignore ordinary outline markers. Keep decimal points, grouped digits and
 # percentages together so 12 doesn't match 120, 1.2 or 12%.
-_LIST_MARK = re.compile(r"^[ \t]*(?:\d+[.)][ \t]+|\d+、|\(\d+\)[ \t]*)", re.M)
+_LIST_MARK = re.compile(r"^[ \t]*(?:\d+[.)][ \t]+|\d+、(?!\d)|\(\d+\)[ \t]*)", re.M)
 _NUMBER = re.compile(
     r"(?:(?<![\d.])[-−])?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)*(?:[ \t]*[%‰])?"
 )
-_QUOTATION = re.compile(r"""(?:“[^”\n]+”|「[^」\n]+」|『[^』\n]+』|"[^"\n]+"|‘[^’\n]+’|'[^'\n]+')""")
-_SPEECH = re.compile(
-    r"(?:说(?:道|过|了(?:一句)?)?|问(?:道|我)?|答(?:道)?|回答|表示|告诉我|写道|原话(?:是)?|"
-    r"提到|补充|回忆|坦言|喊(?:道)?|笑道|^)[ \t]*[,:，：]?[ \t]*"
-    rf"({_QUOTATION.pattern})",
-    re.M,
-)
+_QUOTATION = re.compile(r"""(?:“[^”]+”|「[^」]+」|『[^』]+』|"[^"\n]+"|‘[^’]+’|'[^'\n]+')""")
+_SPEAKER = r"(?:说(?:道|过|了(?:一句)?)?|问(?:道|我)?|答(?:道)?|回答|表示|告诉我|写道|原话(?:是)?|提到|补充|回忆|坦言|喊(?:道)?|笑道)"
+_LEAD = re.compile(rf"(?<!比如)(?<!例如)(?<!来说){_SPEAKER}[ \t]*[,:，：]?[ \t]*$")
+_TURN = re.compile(r"\s*(?!(?:比如|例如|举例|书名|标题|题目)[:：])[一-鿿·]{1,15}[:：]\s*")
+_ATTRIBUTION = re.compile(rf"^[ \t]*[，,]?[ \t]*[一-鿿·]{{1,15}}{_SPEAKER}(?=[，。！？：、,.!? \t]|$)")
+_URL = re.compile(r"https?://[^\s<>()（）\[\]，。！？；、“”]+", re.I)
 
 
 def _number_keys(text):
     import unicodedata
-    plain = unicodedata.normalize("NFKC", text).replace("**", "")
+    # Article IDs, dates in paths and query parameters are not measurements.
+    plain = unicodedata.normalize("NFKC", _URL.sub(" ", text)).replace("**", "")
     for token in _NUMBER.findall(_LIST_MARK.sub("", plain)):
         value = re.sub(r"[, \t]", "", token).replace("−", "-")
         if value.count(".") == 1:
@@ -169,28 +188,53 @@ def _speech_key(text):
     return re.sub(r"\s+", "", text).rstrip("。.")
 
 
+def _speech_lines(text):
+    # A soft line break within quoted speech does not start another turn.
+    joined = _QUOTATION.sub(lambda m: m[0].replace("\r", "").replace("\n", ""), text.replace("**", ""))
+    return [line for line in joined.splitlines() if line.strip()]
+
+
 def _source_speech(text):
     # Match whole utterances, including unquoted transcript turns. Substring
     # matches can silently turn a refusal into consent by losing one character.
-    text = text.replace("**", "")
-    for match in _QUOTATION.finditer(text):
-        yield _speech_key(match.group()[1:-1])
-    for line in text.splitlines():
+    for line in _speech_lines(text):
+        for match in _QUOTATION.finditer(line):
+            yield _speech_key(match.group()[1:-1])
         yield _speech_key(line)
         turn = re.match(r"^[^:：]{1,32}[:：](.+)$", line)
         if turn:
             yield _speech_key(turn[1])
 
 
-def _speech_keys(text):
-    text = text.replace("**", "")
-    for match in _SPEECH.finditer(text):
-        # Quoting a term in running prose need not imply direct speech.
-        if match.group().lstrip().startswith(tuple("“「『\"‘'")):
-            rest = text[match.end():].split("\n", 1)[0].strip()
-            if rest and not re.match(r"^[，,。！？!?]|^.{1,8}(?:说|问|答|表示)", rest):
+def _speech_keys(text, *, attributed_only=False):
+    lines = _speech_lines(text)
+    for i, line in enumerate(lines):
+        for match in _QUOTATION.finditer(line):
+            before, after = line[:match.start()], line[match.end():].strip()
+            at_boundary = not before.strip() or before.rstrip()[-1] in "。，！？：；,:!?"
+            complete = match[0][-2] in "。！？!?"
+            lead = before
+            if not before.strip(" \t>") and i and lines[i - 1].rstrip().endswith(("：", ":", "，", ",")):
+                lead = lines[i - 1]
+            tail = after or (lines[i + 1] if i + 1 < len(lines) else "")
+            attributed = (_LEAD.search(lead) or (complete and _TURN.fullmatch(lead))
+                          or ((at_boundary or complete) and _ATTRIBUTION.match(tail)))
+            # Standalone quotations need checking during revisions. Quoted
+            # terms and headings alone do not establish a speaker in a draft.
+            if not attributed and (attributed_only or before.strip() or
+                                   (after and after[0] not in "，,。！？!?")):
                 continue
-        yield _speech_key(match[1][1:-1])
+            yield _speech_key(match[0][1:-1])
+
+
+def unsupported_attributed_quote(source, article):
+    """Return the first attributed utterance absent from the source, if any."""
+    evidence = set(_source_speech(source))
+    return next((q for q in _speech_keys(article, attributed_only=True) if q and q not in evidence), "")
+
+
+class UnsupportedSpeech(ValueError):
+    """An added direct quotation is not attested by the source."""
 
 
 def verify_revision(source, original, result, keep=()):
@@ -209,5 +253,5 @@ def verify_revision(source, original, result, keep=()):
     evidence = set(_source_speech(source))
     for quote in _speech_keys(result):
         if quote and quote not in prior and quote not in evidence:
-            raise ValueError(f"定稿新增的直接引语无法从原材料核实 {_excerpt(quote)}")
+            raise UnsupportedSpeech(f"定稿新增的直接引语无法从原材料核实 {_excerpt(quote)}")
     return result

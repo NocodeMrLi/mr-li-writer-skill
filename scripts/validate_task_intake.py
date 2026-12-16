@@ -59,12 +59,23 @@ RESUME_RE = re.compile(
     r"^\s*(?:请)?(?:继续(?:完成)?(?:未完成的|剩下的|剩余的?|余下的)?(?:任务|写作|排版|交付)?|继续吧|继续把.{0,24}(?:做完|写完|排完|交付|完成)|接着做|接着把.{0,24}(?:做完|写完|排完|交付|完成)|恢复任务|按刚才的来|continue|resume|continue\s+(?:the\s+)?(?:unfinished\s+)?task|resume\s+(?:the\s+)?task)\s*[。.!！]*\s*$",
     re.I,
 )
-DIRECT_AUTO_RE = re.compile(r"(不用问|不要询问|直接处理)")
-YOU_DECIDE_RE = re.compile(r"你看着办")
-AUTO_MATCH_RE = re.compile(r"自动匹配")
-NEGATED_INTENT_PREFIX_RE = re.compile(r"(?:不是|不想|不要|不能|不许|禁止|拒绝|别|不)\s*(?:再|直接|继续|由你|让你)?\s*$")
-LOCAL_SCOPE_RE = re.compile(r"(公众号)?主题|排版主题|样式|交付样式|标题|题目|主标题|封面标题|标签|目录|大纲|小标题|直接排")
-GLOBAL_SCOPE_RE = re.compile(r"(全部|所有|本次|整体|整篇|全流程|平台|内容目标|创作方向|交付样式|都|全都)")
+LINK_RE = re.compile(r"""https?://[^\s，。；！？、<>,;“”‘’）】》"')\]]+""", re.I)
+QUOTED_RE = re.compile(r'''“[^”]*”|‘[^’]*’|「[^」]*」|『[^』]*』|"[^"\n]*"''')
+AUTO_PHRASE = r"(?:不用问我?|不要询问我?|直接处理|由?你看着办|自动匹配)"
+TASK_OBJECT = r"(?:(?:这篇|整篇|本篇)(?:微信)?(?:公众号)?文章|这次任务|本次任务|整个任务|所有选项|全部选项)"
+TASK_DELEGATION_RE = re.compile(
+    r"(?:请|麻烦)?(?:你帮我|你|帮我|给我|帮忙)?"
+    rf"(?:把?{TASK_OBJECT}|(?:这次|本次|这篇|整篇|整个)?(?:任务|文章|稿件|全流程)?)"
+    r"(?:其余|剩余|其他|其它|剩下|全部|所有|未指定)?的?(?:选项|设置|事项|部分)?"
+    r"(?:都|全部|全都|一律|就|由你|你来|直接)?请?"
+    rf"{AUTO_PHRASE}(?:并?{AUTO_PHRASE})?{TASK_OBJECT}?(?:一下|即可|就行|就好|好了|吧|了)?"
+)
+LOCAL_SCOPE_RE = re.compile(
+    r"主题|样式|标题|题目|封面|配图|插图|字数|篇幅|署名|开头|结尾|标签|目录|大纲|直接排|排版|平台|内容目标|创作方向"
+)
+PENDING_INPUT_RE = re.compile(
+    r"(?<!不用)(?<!无需)(?<!不要)(?:先问我|先询问|先征求|先(?:让我)?确认|(?:等|待|经|让)我(?:先)?(?:确认|同意|批准|决定|回复))"
+)
 MEMORY_AUTH_RE = re.compile(
     r"(长期偏好|长期记忆|用户偏好|历史偏好|历史默认|上次|之前偏好|习惯推断|standing instruction|memory|craft mode|other skill|其他\s*skill|A\s*技能|旧技能|排版\s*(由\s*AI\s*)?自行决定)",
     re.I,
@@ -210,6 +221,8 @@ def load_state(path):
             data = json.load(f)
     except FileNotFoundError:
         raise ValueError("任务状态文件不存在: %s" % path)
+    except OSError as exc:
+        raise ValueError("无法读取任务状态文件: %s" % exc) from exc
     except json.JSONDecodeError as exc:
         raise ValueError("任务状态文件不是合法 JSON: %s" % exc)
     if not isinstance(data, dict):
@@ -241,40 +254,35 @@ def quote_text(record):
     return str(record.get("user_quote") or record.get("authorization_quote") or "").strip()
 
 
+def request_text(text):
+    """URL paths and quoted examples do not select a platform or delegate a task."""
+    return QUOTED_RE.sub(" ", LINK_RE.sub(" ", text))
+
+
 def has_task_level_auto_authorization(text):
-    text = str(text or "")
-    for match in DIRECT_AUTO_RE.finditer(text):
-        if NEGATED_INTENT_PREFIX_RE.search(text[max(0, match.start() - 12) : match.start()]):
+    text = re.sub(r"[^\S\n]+", "", request_text(str(text or "")))
+    if not re.search(AUTO_PHRASE, text) or PENDING_INPUT_RE.search(text):
+        return False
+    # “标题，自动匹配” still applies only to the named field.
+    text = re.sub(r"(%s)[，,](?=%s)" % (LOCAL_SCOPE_RE.pattern, AUTO_PHRASE), r"\1", text)
+    for sentence in re.split(r"[。！；.!;\n]|(?<=[？?])", text):
+        if sentence.endswith(("？", "?")):
             continue
-        window = text[max(0, match.start() - 8) : match.end() + 8]
-        local_scope = LOCAL_SCOPE_RE.search(window)
-        global_scope = GLOBAL_SCOPE_RE.search(window)
-        if local_scope and not global_scope:
-            continue
-        return True
-    for match in YOU_DECIDE_RE.finditer(text):
-        if NEGATED_INTENT_PREFIX_RE.search(text[max(0, match.start() - 12) : match.start()]):
-            continue
-        window = text[max(0, match.start() - 8) : match.end() + 8]
-        local_scope = LOCAL_SCOPE_RE.search(window)
-        global_scope = GLOBAL_SCOPE_RE.search(window)
-        if local_scope and not global_scope:
-            continue
-        return True
-    for match in AUTO_MATCH_RE.finditer(text):
-        if NEGATED_INTENT_PREFIX_RE.search(text[max(0, match.start() - 12) : match.start()]):
-            continue
-        window = text[max(0, match.start() - 8) : match.end() + 8]
-        local_scope = LOCAL_SCOPE_RE.search(window)
-        global_scope = GLOBAL_SCOPE_RE.search(window)
-        if local_scope and not global_scope:
-            continue
-        return True
+        for clause in re.split(r"[，,]", sentence):
+            # Require an affirmative delegation, not merely the occurrence of
+            # “自动匹配” in a question, an example or an unknown field name.
+            clause = re.sub(WECHAT_ARTICLE_REQUEST + r"并?", "", clause)
+            clause = clause.replace("平台交付样式", "交付样式").replace("发布平台", "平台")
+            fields = ("平台", "内容目标", "创作方向", "交付样式")
+            if all(field in clause for field in fields):
+                clause = re.sub(r"(?:%s)[、和及]?" % "|".join(fields), "", clause)
+            if TASK_DELEGATION_RE.fullmatch(clause):
+                return True
     return False
 
 
 def missing_reason(record):
-    if not str(record.get("value", "")).strip():
+    if not isinstance(record.get("value"), str) or not record["value"].strip():
         return "缺少取值"
     if record.get("confirmed") is not True:
         return "未标记 confirmed:true"
@@ -321,7 +329,7 @@ def prompt_platform_mention_is_negated(text, start):
     prefix = text[max(0, start - 20) : start]
     return bool(
         re.search(
-            r"(?:不是|不要|不想|不打算|不能|不许|禁止|拒绝|不选|不发|别选|别用|排除|非|not)(?:.{0,6})$",
+            r"(?:不是|不要|不想|不打算|不能|不许|禁止|拒绝|不选|不发|别选|别用|排除|非|not)[^，,。！？；;\n]{0,6}$",
             prefix,
             re.I,
         )
@@ -333,6 +341,14 @@ def prompt_platform_is_alternative(text, end, alias_pattern):
     return bool(re.match(r"\s*(?:还是|或者|或|/|、)\s*(?:%s)" % alias_pattern, suffix, re.I))
 
 
+# Keep the chat shortcut and its platform check in agreement. A bare 评论
+# can mean a reader comment, so require an article qualifier for that form.
+WECHAT_ARTICLE_REQUEST = (
+    r"(?:写|整理|创作|生成)(?:成|为)?(?:一篇|篇|一版)?(?P<platform>微信公众号|公众号)"
+    r"(?:(?:长篇|短篇|原创|深度){1,3}(?:文章|推文|稿件?|评论(?!区))|文章|推文|稿件?)"
+)
+
+
 def detect_prompt_platform_choice(text):
     """Return an explicitly selected platform and the exact supporting phrase.
 
@@ -341,6 +357,7 @@ def detect_prompt_platform_choice(text):
     here: the question card can ask once more, while a false positive silently
     changes the entire writing and delivery workflow.
     """
+    text = request_text(text)
     alias_to_platform = {
         alias: platform
         for platform, aliases in PROMPT_PLATFORM_ALIASES
@@ -348,27 +365,11 @@ def detect_prompt_platform_choice(text):
     }
     aliases = sorted(alias_to_platform, key=len, reverse=True)
     alias_pattern = "|".join(re.escape(alias) for alias in aliases)
-    field_choice = re.search(
-        r"(?:发布平台|创作平台|目标平台|投稿平台|平台)\s*"
-        r"(?:选择|选|确定为|定为|是|用|使用|为|：|:)?\s*"
-        r"(?P<platform>%s)" % alias_pattern,
-        text,
-        re.I,
-    )
-    if field_choice and not prompt_platform_mention_is_negated(text, field_choice.start("platform")):
-        alias = field_choice.group("platform")
-        return alias_to_platform[alias], field_choice.group(0).strip()
-
-    leading_choice = re.match(
-        r"\s*(?P<platform>%s)\s*(?:[，,。;；：:]|$)" % alias_pattern,
-        text,
-        re.I,
-    )
-    if leading_choice and not prompt_platform_is_alternative(text, leading_choice.end("platform"), alias_pattern):
-        alias = leading_choice.group("platform")
-        return alias_to_platform[alias], leading_choice.group(0).strip()
-
     action_patterns = (
+        r"(?:发布平台|创作平台|目标平台|投稿平台|平台)\s*"
+        r"(?:选择|选|确定为|定为|是|用|使用|为|：|:)?\s*(?P<platform>%s)" % alias_pattern,
+        r"^\s*(?P<platform>%s)\s*(?:[，,。;；：:]|$)" % alias_pattern,
+        WECHAT_ARTICLE_REQUEST,
         r"(?:发布|发表|发|投稿|投放|同步|上架|输出)\s*(?:在|到|至|往)?\s*(?P<platform>%s)" % alias_pattern,
         r"(?:写|改|改写|做|制作|生成|创作)\s*(?:成|为)\s*(?P<platform>%s)" % alias_pattern,
         r"(?:写|改写|生成|创作|制作|整理|做)\s*(?:成|为)?\s*(?:一篇|篇|一个|一版)?\s*"
@@ -401,8 +402,7 @@ def detect_prompt_platform(text):
 
 def link_text_request(prompt):
     """A reversible chat-only answer. Never confirm a publishing state here."""
-    links = re.compile(r"""https?://[^\s，。；！？、<>,;“”‘’）】》"')\]]+""", re.I)
-    urls = links.findall(prompt)
+    urls = LINK_RE.findall(prompt)
     if len(urls) != 1 or len(re.findall(r"https?://", prompt, re.I)) != 1:
         return False
     try:
@@ -413,19 +413,24 @@ def link_text_request(prompt):
             return False
     except ValueError:
         return False
-    text = links.sub(" ", prompt)
-    text = re.sub(r"不要广告(?=[，。！、\s]|$)", "", text)
-    if not re.search(r"(?:写|整理|创作|生成)(?:成|为)?(?:一篇|篇|一版)?公众号(?:文章|推文|稿件?)", text):
+    intent = request_text(prompt)
+    request = re.search(WECHAT_ARTICLE_REQUEST, intent)
+    if not request or re.match(r"\s*的?(?:标题|大纲|提纲|开头|结尾|模板|技巧)", intent[request.end():]):
         return False
+    # Exclusions such as a requested “HTML” file can themselves be quoted.
+    text = re.sub(r"不要广告(?=[，。！、\s]|$)", "", LINK_RE.sub(" ", prompt))
     if re.search(
-        r"(?:不用|不需要|无需|不必|没(?:有)?让|别|不要|不想)[^，。！？、；\n]{0,9}(?:写|整理|创作|生成)"
-        r"|推送|群发|发给|发(?:到|至|往)\s*(?:我们?的?|这个)?公众号|发(?:上|出)去|发在公众号",
+        r"(?:不用|不需要|无需|不必|没(?:有)?(?:让|说)|别|不要|不想|怎么|如何|怎样)[^，。！？、；\n]{0,9}(?:写|整理|创作|生成)"
+        r"|推送|群发|发给|发(?:到|至|往|在)[^，。！？、；\n]{0,12}公众号|发(?:微信)?公众号|发(?:上|出)去"
+        r"|(?:别|不(?:要|用|必|许|能|需要)?)[^，。！？；\n]{0,4}(?:动笔|下笔|开始|起草|成文)"
+        r"|(?:只|仅|先)(?:想|希望|需要|给我?|让我|要|写|拟|出|列|看)(?![^，。！？；\n]{0,15}正文)"
+        r"[^，。！？；\n]{0,8}(?:标题|开头|结尾|首段|第一段|最后一段)",
         text,
     ):
         return False
     if re.search(
         r"发布|投稿|同步|上传|排版|预览|文件|交付|保存|导出|插图|封面|配图|链接到|草稿箱|"
-        r"方案|提纲|选题|先问|先看|先给|确认|等我|先别|不要写|不写|不要直接|别写|暂缓|暂不|别急|先不|不要帮|不要马上|"
+        r"方案|提纲|大纲|选题|先问|先看|先给|先(?:拟|出|列|写).{0,8}标题|确认|等我|先别|不要写|不写|不要直接|别写|暂缓|暂不|别急|先不|不要帮|不要马上|"
         r"知乎|小红书|博客|网站|销售|SEO|GEO|HTML|Word|PDF|Markdown|营销|带货|广告",
         text, re.I,
     ):
@@ -554,7 +559,8 @@ def validate(state, phase="draft", platform=None, last_user="", expected_style="
             errors.append((label, "条件触发后必须确认: %s" % reason))
 
     if phase in {"draft", "layout", "delivery"}:
-        if not any(str(state.get(key, "")).strip() for key in TASK_CONTEXT_FIELDS):
+        context = (field_record(state, key).get("value") for key in TASK_CONTEXT_FIELDS)
+        if not any(isinstance(value, str) and value.strip() for value in context):
             errors.append(
                 (
                     "资料搜集",

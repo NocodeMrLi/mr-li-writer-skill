@@ -3,6 +3,13 @@
 import re
 from collections import Counter
 
+if __package__:
+    from .human_writing import FIRSTHAND
+    from .verified_edits import _claims
+else:
+    from human_writing import FIRSTHAND
+    from verified_edits import _claims
+
 
 HEADING = re.compile(r"^[ \t]{0,3}(#{1,6})[ \t]+(\S[^\r\n]*)$", re.M)
 BLOCK_MARKERS = re.compile(
@@ -31,7 +38,18 @@ def _check(brief, source):
 
 
 def _protected_details(text):
-    return Counter(QUOTES.findall(text) + LIMITS.findall(text))
+    # In additive pairs 不仅 / 更是 is not a denial. Keep standalone
+    # restrictions (不仅限于 …), actual negations and the quoted text intact.
+    claims = re.sub(r"不(?:仅(?:仅)?|但|光)(?!限)(?=[^。！？\n]{0,50}(?:更是|而且|还|也))", "", text)
+    return Counter(QUOTES.findall(text) + LIMITS.findall(claims))
+
+
+def _invented_details(original, edited):
+    # Local polishing has no licence to add measurements, direct speech,
+    # qualifications or a first-hand trial. Keep the original on conflict.
+    return (_protected_details(edited) - _protected_details(original)
+            or _claims(edited) - _claims(original)
+            or len(FIRSTHAND.findall(edited)) > len(FIRSTHAND.findall(original)))
 
 
 def _kept_paragraphs(body, result, *, source=""):
@@ -65,6 +83,7 @@ def _kept_text(original, edited):
         and not HEADING.search(edited)
         and not blocks - source_blocks
         and not _protected_details(original) - _protected_details(edited)
+        and not _invented_details(original, edited)
     )
 
 
@@ -97,7 +116,9 @@ def polish_excerpt(brief, source, respond):
             return source
         reply = call("short", f"只据正文改标题。用 {heading[1]} 标记标题，只交标题。\n\n委托\n{brief}\n\n正文\n{original}")
         new_title = HEADING.fullmatch(reply.partition("\n")[0])
-        return f"{heading[1]} {new_title[2]}{newline}{rest}" if new_title else source
+        if not new_title or _invented_details(source, new_title[2]):
+            return source
+        return f"{heading[1]} {new_title[2]}{newline}{rest}"
 
     facts = call(
         "keep",
@@ -111,7 +132,8 @@ def polish_excerpt(brief, source, respond):
     draft = call(
         "short",
         "按委托修改原稿。保持作者的口气、原话、条件和事实。摘出来的句子只是提醒，别忽略原稿中没摘的内容。"
-        "有内容的过渡、感受和比方都可以留。术语影响理解时，用这个读者听得懂的话说清楚。"
+        "有内容的过渡、感受和比方都可以留。听听作者在跟谁说话，留下他原来的称呼、犹豫和玩笑。"
+        "去掉空话后能接上就停，不塞语气词，不替人编亲历或结论。术语影响理解时，用这个读者听得懂的话说清楚。"
         f"{shape}\n\n委托\n{brief}\n\n原稿\n{original}\n\n原话提醒\n{facts}",
     )
     if not heading:
@@ -125,7 +147,7 @@ def polish_excerpt(brief, source, respond):
 
     top, _, below = draft.partition("\n")
     new_title = HEADING.fullmatch(top)
-    if not new_title and not keep_title:
+    if not keep_title and (not new_title or _invented_details(source, new_title[2])):
         return source
     edited = below.strip() if new_title else draft
     if not _kept_text(original, edited):

@@ -150,3 +150,85 @@ class ReviewStateTests(unittest.TestCase):
                 self.assertNotIn("Traceback", reply.stderr)
                 self.assertIn("--reset-review", reply.stderr.split("error:")[-1])
                 self.assertEqual(self.resume("--reset-review")["stage"], "draft")
+
+    def prepare_story(self):
+        self.save("brief", "根据链接写一篇公众号文章。")
+        self.save("source", "https://news.test/a\n周六上午开门。周日不开门。")
+        self.assertEqual(self.resume()["stage"], "draft")
+        self.save("draft", "# 周末安排\n\n周六开门。周日不开门。请留意。")
+        self.assertEqual(self.resume()["stage"], "audit")
+        checks = ["标题有依据", "周六只说了上午"]
+        self.save("audit", json.dumps({"checks": checks, "edits": [
+            {"old": "周六开门。", "new": "周六上午开门。"}]}))
+        self.assertEqual(self.resume()["stage"], "audit-2")
+        self.save("audit-2", json.dumps({"checks": checks, "edits": []}))
+        article = "# 周末安排\n\n周六上午开门。周日不开门。请留意。"
+        self.assertEqual(self.resume()["article"], article)
+        return article
+
+    def test_story_cut_uses_the_audited_copy_without_reopening_the_draft(self):
+        article = self.prepare_story()
+        reply = self.resume("--cuts", self.save("cut", '["请留意。"]'))
+        self.assertEqual(reply.get("article"), article[:-4], reply.get("stage"))
+        self.assertEqual(self.resume()["article"], article[:-4])
+        self.assertEqual(self.resume("--reset-review")["article"], article)
+
+    def test_feedback_tracks_audited_copy_across_processes(self):
+        article = self.prepare_story()
+        current = self.resume("--feedback", self.save("note", "提醒写多了。"))
+        self.assertEqual(current["stage"], "revise")
+        self.assertIn(article, current["prompt"])
+        revised = article.replace("请留意。", "请别跑空。")
+        self.save("revise", revised)
+        self.assertEqual(self.resume()["article"], revised)
+        self.assertEqual(self.resume("--cuts", self.save("cut", '["请别跑空。"]'))["article"], article[:-4])
+        self.assertEqual(self.resume()["article"], article[:-4])
+        self.save("audit", json.dumps({"checks": ["标题可用", "正文无误"], "edits": []}))
+        self.assertEqual(self.resume()["article"], "# 周末安排\n\n周六开门。周日不开门。请留意。")
+
+    def test_followup_cannot_bring_back_a_cut_in_the_next_revision(self):
+        article = self.prepare_story()
+        self.resume("--cuts", self.save("cut", '["请留意。"]'))
+        reply = self.resume("--feedback", self.save("note", "改用星期日。"))
+        self.assertNotIn("请留意。", reply["prompt"])
+        self.save("revise", article.replace("周日", "星期日"))
+        self.assertEqual(self.resume()["stage"], "revise-retry")
+        clean = article[:-4].replace("周日", "星期日")
+        self.save("revise-retry", clean)
+        self.assertEqual(self.resume()["article"], clean)
+        self.assertEqual(self.resume()["article"], clean)
+
+    def test_noop_retitle_does_not_reopen_audited_story(self):
+        article = self.prepare_story()
+        self.assertEqual(self.resume("--retitle").get("article"), article)
+        self.assertEqual(self.resume().get("article"), article)
+
+    def test_story_retitle_sees_the_version_after_prior_cuts(self):
+        self.save("brief", "根据链接写一篇公众号文章。")
+        self.save("source", "https://news.test/a\n周六上午开门。周日不开门。")
+        self.assertEqual(self.resume()["stage"], "draft")
+        article = "# 安排\n\n周六上午开门。\n\n## 休息\n\n周日不开门。请留意。"
+        self.save("draft", article)
+        self.assertEqual(self.resume()["stage"], "audit")
+        report = json.dumps({"checks": ["标题清楚", "时间正确", "小标题明确", "周日休息"], "edits": []})
+        self.save("audit", report)
+        clean = self.resume("--cuts", self.save("cut", '["请留意。"]'))["article"]
+        request = self.resume("--retitle")
+        self.assertEqual(request["stage"], "titles")
+        self.assertNotIn("请留意。", request["prompt"])
+        self.save("titles", '["开门安排","休息日"]')
+        self.assertEqual(self.resume()["stage"], "retitle-audit")
+        self.save("retitle-audit", report)
+        expected = clean.replace("# 安排", "# 开门安排").replace("## 休息", "## 休息日")
+        self.assertEqual(self.resume()["article"], expected)
+        self.assertEqual(self.resume()["article"], expected)
+
+    def test_damaged_review_switch_cannot_enable_retitle(self):
+        self.prepare_cut()
+        ledger = self.folder / ".review.json"
+        state = json.loads(ledger.read_text(encoding="utf-8"))
+        state["retitle"] = "false"
+        ledger.write_text(json.dumps(state), encoding="utf-8")
+        reply = self.invoke()
+        self.assertEqual(reply.returncode, 2)
+        self.assertIn("--reset-review", reply.stderr)

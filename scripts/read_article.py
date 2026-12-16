@@ -15,7 +15,8 @@ class Article(HTMLParser):
 
     VOID = set("area base br col embed hr img input link meta param source track wbr".split())
     OMIT = set("script style template nav aside footer form iframe noscript svg".split())
-    BLOCK = set("h1 h2 h3 h4 p section li blockquote div figcaption br".split())
+    BLOCK = set("h1 h2 h3 h4 h5 h6 p section li blockquote div figcaption br table caption tr dt dd".split())
+    HIDDEN = re.compile(r"(?:^|;)\s*display\s*:\s*none\s*(?:!\s*important\s*)?(?:;|$)", re.I)
 
     def __init__(self):
         super().__init__()
@@ -35,7 +36,8 @@ class Article(HTMLParser):
         if tag in self.VOID:
             return
         parent = self.stack[-1][1] if self.stack else None
-        if tag in self.OMIT or "hidden" in a or a.get("aria-hidden") == "true" or parent is False:
+        if (tag in self.OMIT or parent is False or "hidden" in a
+                or (a.get("aria-hidden") or "").strip().lower() == "true" or self.HIDDEN.search(a.get("style") or "")):
             group = False
         elif tag == "title":
             group = self.title
@@ -51,14 +53,22 @@ class Article(HTMLParser):
                 self.sections.append((rank, group))
         if tag in self.BLOCK and isinstance(group, list):
             group.append("\n")
-        self.stack.append((tag, group))
+        if tag in ("td", "th") and isinstance(group, list):
+            # Keep empty cells too. Joining adjacent numbers changes the facts.
+            group.append(" | ")
+        row_start = len(group) if tag == "tr" and isinstance(group, list) else None
+        self.stack.append((tag, group, row_start))
 
     def handle_endtag(self, tag):
         for i in range(len(self.stack) - 1, -1, -1):
             if self.stack[i][0] == tag:
+                _, group, row_start = self.stack[i]
+                if row_start is not None:
+                    # Nested paragraphs and line breaks stay within their row.
+                    row = " ".join("".join(group[row_start:]).split())
+                    group[row_start:] = [row + " |"] if row else []
                 if tag in self.BLOCK:
                     self.handle_data("\n")
-                group = self.stack[i][1]
                 if isinstance(group, list) and (not i or self.stack[i - 1][1] is not group):
                     self.closed.add(id(group))
                 del self.stack[i:]

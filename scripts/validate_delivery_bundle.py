@@ -3,17 +3,29 @@
 
 import argparse
 import hashlib
+import html
 import json
 import pathlib
 import re
 import subprocess
 import sys
 
+try:
+    from build_html import clean_page_from_preview, markdown_to_plain_text
+    from layout_support import source_digest
+    from validate_gzh_html import validate as validate_gzh
+    from validate_task_intake import canonical_style, platform_key
+except ImportError:
+    from scripts.build_html import clean_page_from_preview, markdown_to_plain_text
+    from scripts.layout_support import source_digest
+    from scripts.validate_gzh_html import validate as validate_gzh
+    from scripts.validate_task_intake import canonical_style, platform_key
+
 
 SCRIPT_DIR = pathlib.Path(__file__).resolve().parent
 ATTACHMENT_RECEIPT_SCHEMA_VERSION = 1
 DELIVERY_PENDING_EXIT_CODE = 3
-WECHAT_PLATFORMS = {"公众号", "wechat", "gzh", "微信", "微信公众号"}
+LAYOUT_STYLES = {"zhihu-answer-html", "zhihu-column-html", "xhs-card", "blog-static-html", "带复制预览 HTML"}
 WECHAT_THEME_ALIASES = {
     "摸鱼绿": "moyu-green",
     "红白色系": "red-white",
@@ -37,12 +49,11 @@ def first_match(files, predicate):
 
 
 def is_wechat(platform):
-    return platform.strip().lower() in WECHAT_PLATFORMS
+    return platform_key(platform) == "公众号"
 
 
 def is_web_platform(platform):
-    value = platform.strip().lower()
-    return "官网" in value or "网页" in value or value in {"web", "website"}
+    return platform_key(platform) == "官网/网页"
 
 
 def formal_source_filename(platform):
@@ -70,7 +81,12 @@ def find_bundle_roles(directory, platform, layout=False, experience_evidence=Non
         markdown,
         lambda path: "标题策略" in path.stem or "title-strategy" in path.stem.lower(),
     )
-    source_files = [path for path in files if path != title_strategy and path.suffix.lower() in {".md", ".txt"}]
+    expected = formal_source_filename(platform)
+    excluded = FORMAL_SOURCE_FILENAMES - {expected, "article-source.md"}
+    source_files = [
+        path for path in files if path != title_strategy
+        and path.suffix.lower() in {".md", ".txt"} and path.name.lower() not in excluded
+    ]
     source_names = {
         "正文",
         "文章原文",
@@ -81,7 +97,6 @@ def find_bundle_roles(directory, platform, layout=False, experience_evidence=Non
         "note-source",
         "note",
     }
-    expected = formal_source_filename(platform)
     platform_source = (
         first_match(source_files, lambda path: path.name.lower() == expected)
         or first_match(source_files, lambda path: path.name.lower() in FORMAL_SOURCE_FILENAMES)
@@ -97,11 +112,9 @@ def find_bundle_roles(directory, platform, layout=False, experience_evidence=Non
     }
     needs_layout = layout or is_wechat(platform) or is_web_platform(platform)
     if needs_layout:
-        preview = first_match(
-            html_files,
-            lambda path: "preview" in path.stem.lower() or "预览" in path.stem,
-        )
-        clean_html = first_match(html_files, lambda path: path != preview)
+        previews = [path for path in html_files if "preview" in path.stem.lower() or "预览" in path.stem]
+        preview = next(iter(previews), None)
+        clean_html = first_match(html_files, lambda path: path not in previews)
         clean_label = "公众号正文 HTML" if is_wechat(platform) else "平台排版 HTML"
         roles[clean_label] = clean_html
         roles["复制预览 HTML"] = preview
@@ -135,14 +148,21 @@ def meta_content(source, name):
 
 
 def validate_wechat_layout(clean_path, preview_path, expected_theme=""):
-    errors = []
-    clean = clean_path.read_text(encoding="utf-8", errors="replace")
-    preview = preview_path.read_text(encoding="utf-8", errors="replace")
+    clean = clean_path.read_text(encoding="utf-8-sig")
+    preview = preview_path.read_text(encoding="utf-8-sig")
+    return validate_wechat_content(clean, preview, expected_theme)
+
+
+def validate_wechat_content(clean, preview, expected_theme="", source=None):
+    errors, _, _ = validate_gzh(clean)
+    source_marker = re.search(r'data-mr-li-writer-source-sha256=["\']([^"\']*)["\']', clean)
+    if source is not None and source_marker and source_marker.group(1) != source_digest(source):
+        errors.append("公众号排版后原稿有变动，请用当前原稿重新生成 HTML")
 
     renderer = re.search(r'data-mr-li-writer-renderer=["\']component-library-v1["\']', clean, re.I)
     theme_match = re.search(r'data-mr-li-writer-theme=["\']([^"\']+)["\']', clean, re.I)
     actual_theme = theme_match.group(1).strip() if theme_match else ""
-    if not renderer or not actual_theme:
+    if not renderer or actual_theme not in WECHAT_THEME_ALIASES.values():
         errors.append("公众号正文 HTML 未由完整组件库渲染器生成；禁止只按主题颜色手写简化页面")
     expected_theme = normalize_wechat_theme(expected_theme)
     if expected_theme and actual_theme and actual_theme != expected_theme:
@@ -176,37 +196,63 @@ def validate_wechat_layout(clean_path, preview_path, expected_theme=""):
     return errors
 
 
+def validate_platform_pair(clean, preview, source, platform):
+    """Check paired output from build_html; keep support for custom CMS pages."""
+    errors = []
+    marker = "mr-li-writer-source-sha256"
+    if not (meta_content(clean, marker) or meta_content(preview, marker)):
+        return errors
+    if source is not None and meta_content(clean, marker) != source_digest(source):
+        errors.append("平台排版后原稿有变动，请用当前原稿重新生成 HTML")
+    if normalized_html(clean_page_from_preview(preview)) != normalized_html(clean):
+        errors.append("复制预览与干净排版 HTML 不一致，请成对重新生成")
+    if platform_key(platform) == "小红书" and source is not None:
+        payload = re.search(r'<textarea\b[^>]*\bid="plainText"[^>]*>(.*?)</textarea>', preview, re.S)
+        if not payload or html.unescape(payload.group(1)) != markdown_to_plain_text(source):
+            errors.append("小红书复制笔记与平台原稿不一致")
+    return errors
+
+
 def validate_bundle(directory, platform, layout=False, task_state=None, experience_evidence=None):
+    expected_style = state_value(task_state or {}, "delivery_style")
+    layout = layout or canonical_style(expected_style) in LAYOUT_STYLES
     roles, needs_layout = find_bundle_roles(directory, platform, layout=layout, experience_evidence=experience_evidence)
     errors = []
+    contents = {}
     for role, path in roles.items():
         if path is None:
             errors.append("缺少%s" % role)
-        elif path.stat().st_size == 0:
+            continue
+        try:
+            text = path.read_text(encoding="utf-8-sig")
+        except (OSError, UnicodeError):
+            errors.append("%s 无法按 UTF-8 读取: %s" % (role, path.name))
+            continue
+        if not text.strip() or "\x00" in text:
             errors.append("%s为空文件: %s" % (role, path.name))
+            continue
+        contents[role] = text
 
-    title_strategy = roles.get("标题策略 Markdown")
-    if title_strategy and title_strategy.stat().st_size:
-        text = title_strategy.read_text(encoding="utf-8", errors="replace")
+    text = contents.get("标题策略 Markdown")
+    if text:
         if not re.search(r"推荐标题|主标题", text):
             errors.append("标题策略 Markdown 缺少推荐标题/主标题")
         if not re.search(r"备选标题", text):
             errors.append("标题策略 Markdown 缺少备选标题")
 
-    preview = roles.get("复制预览 HTML")
-    if preview and preview.stat().st_size:
-        text = preview.read_text(encoding="utf-8", errors="replace")
+    preview = contents.get("复制预览 HTML")
+    if preview:
         if not re.search(
             r"复制(?:到公众号|正文|笔记|内容)|gzhCopy|copyArticle|copyPlain|clipboard",
-            text,
+            preview,
             re.I,
         ):
             errors.append("复制预览 HTML 缺少可识别的复制功能")
-    if is_wechat(platform):
-        clean = roles.get("公众号正文 HTML")
-        expected_theme = state_value(task_state or {}, "delivery_style")
-        if clean and preview and clean.stat().st_size and preview.stat().st_size:
-            errors.extend(validate_wechat_layout(clean, preview, expected_theme))
+        source = contents.get("平台原生正文")
+        if "公众号正文 HTML" in contents:
+            errors.extend(validate_wechat_content(contents["公众号正文 HTML"], preview, expected_style, source))
+        elif "平台排版 HTML" in contents:
+            errors.extend(validate_platform_pair(contents["平台排版 HTML"], preview, source, platform))
 
     return roles, needs_layout, errors
 
@@ -240,7 +286,10 @@ def file_sha256(path):
 
 def is_local_delivery_ref(value, artifact_path):
     """Reject workspace paths and filenames masquerading as attachment references."""
-    reference = str(value or "").strip()
+    reference = value.strip() if isinstance(value, str) else ""
+    target = re.fullmatch(r"\[[^\]]*\]\((.*)\)", reference)
+    if target:
+        reference = target.group(1).strip()
     if not reference:
         return True
     lowered = reference.lower()
@@ -250,7 +299,7 @@ def is_local_delivery_ref(value, artifact_path):
         return True
     if reference in {artifact_path.name, str(artifact_path), str(artifact_path.resolve())}:
         return True
-    if re.match(r"^\[[^\]]+\]\((?:file:|/|\\|[a-zA-Z]:[\\/])", reference):
+    if not re.match(r"^[a-zA-Z][\w+.-]*:", reference) and re.search(r"\.(?:html?|md|txt)$", reference, re.I):
         return True
     return False
 
@@ -267,10 +316,11 @@ def validate_attachment_receipt(receipt_path, ordered_artifacts):
 
     if not isinstance(receipt, dict):
         return {}, ["附件回执顶层必须是 JSON 对象"]
-    if receipt.get("schema_version") != ATTACHMENT_RECEIPT_SCHEMA_VERSION:
+    version = receipt.get("schema_version")
+    if type(version) is not int or version != ATTACHMENT_RECEIPT_SCHEMA_VERSION:
         errors.append("附件回执 schema_version 必须为 %d" % ATTACHMENT_RECEIPT_SCHEMA_VERSION)
-    host = str(receipt.get("host", "")).strip()
-    if not host:
+    host = receipt.get("host")
+    if not isinstance(host, str) or not host.strip():
         errors.append("附件回执缺少 host")
     received = receipt.get("artifacts")
     if not isinstance(received, list):
@@ -289,8 +339,8 @@ def validate_attachment_receipt(receipt_path, ordered_artifacts):
         if item.get("role") != role:
             errors.append("附件回执第 %d 项顺序或角色不一致：应为 %s" % (index + 1, role))
 
-        received_path = str(item.get("path", "")).strip()
-        if not received_path:
+        received_path = item.get("path")
+        if not isinstance(received_path, str) or not received_path.strip():
             errors.append("附件回执第 %d 项缺少 path" % (index + 1))
         else:
             try:
@@ -305,10 +355,11 @@ def validate_attachment_receipt(receipt_path, ordered_artifacts):
             errors.append("附件回执第 %d 项 status 必须为 attached" % (index + 1))
         if item.get("openable") is not True:
             errors.append("附件回执第 %d 项必须确认 openable=true" % (index + 1))
-        if item.get("verification") not in {"tool_success", "ui_readback"}:
+        if item.get("verification") not in ("tool_success", "ui_readback"):
             errors.append("附件回执第 %d 项 verification 必须为 tool_success 或 ui_readback" % (index + 1))
 
-        delivery_ref = str(item.get("delivery_ref", "")).strip()
+        ref = item.get("delivery_ref")
+        delivery_ref = ref.strip() if isinstance(ref, str) else ""
         if is_local_delivery_ref(delivery_ref, path):
             errors.append("附件回执第 %d 项 delivery_ref 不能是本地路径或文件名" % (index + 1))
         elif delivery_ref in seen_refs:

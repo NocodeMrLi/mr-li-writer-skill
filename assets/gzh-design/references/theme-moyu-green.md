@@ -78,9 +78,9 @@
   <section style="padding:32px 28px 28px;">
     <section style="display:flex;align-items:center;gap:8px;margin-bottom:28px;">
       <span style="width:6px;height:6px;background:#059669;border-radius:50%;"><span leaf=""><br></span></span>
-      <span style="font-size:11px;font-weight:700;letter-spacing:3px;color:#059669;"><span leaf="">{{顶部标签}}</span></span>
+      <span style="font-size:11px;font-weight:700;letter-spacing:3px;color:#047D59;"><span leaf="">{{顶部标签}}</span></span>
       <section style="flex:1;height:1px;overflow:hidden;background:linear-gradient(to right,rgba(5,150,105,0.12),transparent);"><span leaf=""><br></span></section>
-      <span style="font-size:10px;color:#D1D5DB;font-weight:600;"><span leaf="">{{日期}}</span></span>
+      <span style="font-size:10px;color:#6B7280;font-weight:600;"><span leaf="">{{日期}}</span></span>
     </section>
     <section style="display:flex;align-items:center;gap:20px;">
       <section style="flex:1;min-width:0;">
@@ -106,8 +106,8 @@
       </section>
     </section>
   </section>
-  <section style="background:linear-gradient(135deg,#059669,#10B981);padding:12px 28px;">
-    <p style="font-size:12px;color:rgba(255,255,255,0.9);margin:0;font-weight:600;letter-spacing:0.5px;line-height:1.7;word-break:break-word;overflow-wrap:anywhere;">
+  <section style="background:linear-gradient(135deg,#04704F,#047D59);padding:12px 28px;">
+    <p style="font-size:12px;color:#fff;margin:0;font-weight:600;letter-spacing:0.5px;line-height:1.7;word-break:break-word;overflow-wrap:anywhere;">
       <span leaf="">{{底部左侧文字}}</span>
       <span style="display:inline-block;margin-left:8px;margin-top:4px;text-align:center;background:rgba(255,255,255,0.2);padding:2px 7px;border-radius:3px;font-size:8px;line-height:1.4;color:#fff;font-weight:600;word-break:keep-all;overflow-wrap:normal;vertical-align:middle;"><span leaf="">{{标签1}}</span></span>
       <span style="display:inline-block;margin-left:4px;margin-top:4px;text-align:center;background:rgba(255,255,255,0.2);padding:2px 7px;border-radius:3px;font-size:8px;line-height:1.4;color:#fff;font-weight:600;word-break:keep-all;overflow-wrap:normal;vertical-align:middle;"><span leaf="">{{标签2}}</span></span>
@@ -123,9 +123,9 @@
   <section style="padding:32px 28px 28px;">
     <section style="display:flex;align-items:center;gap:8px;margin-bottom:28px;">
       <span style="width:6px;height:6px;background:#059669;border-radius:50%;"><span leaf=""><br></span></span>
-      <span style="font-size:11px;font-weight:700;letter-spacing:3px;color:#059669;"><span leaf="">{{顶部标签}}</span></span>
+      <span style="font-size:11px;font-weight:700;letter-spacing:3px;color:#047D59;"><span leaf="">{{顶部标签}}</span></span>
       <section style="flex:1;height:1px;overflow:hidden;background:linear-gradient(to right,rgba(5,150,105,0.12),transparent);"><span leaf=""><br></span></section>
-      <span style="font-size:10px;color:#D1D5DB;font-weight:600;"><span leaf="">{{日期}}</span></span>
+      <span style="font-size:10px;color:#6B7280;font-weight:600;"><span leaf="">{{日期}}</span></span>
     </section>
     <section>
       <p style="font-size:15px;color:#D1D5DB;margin:0 0 6px;text-decoration:line-through;letter-spacing:0.5px;">
@@ -146,8 +146,8 @@
       </p>
     </section>
   </section>
-  <section style="background:linear-gradient(135deg,#059669,#10B981);padding:12px 28px;">
-    <p style="font-size:12px;color:rgba(255,255,255,0.9);margin:0;font-weight:600;letter-spacing:0.5px;line-height:1.7;word-break:break-word;overflow-wrap:anywhere;">
+  <section style="background:linear-gradient(135deg,#04704F,#047D59);padding:12px 28px;">
+    <p style="font-size:12px;color:#fff;margin:0;font-weight:600;letter-spacing:0.5px;line-height:1.7;word-break:break-word;overflow-wrap:anywhere;">
       <span leaf="">{{底部左侧文字}}</span>
       <span style="display:inline-block;margin-left:8px;margin-top:4px;text-align:center;background:rgba(255,255,255,0.2);padding:2px 7px;border-radius:3px;font-size:8px;line-height:1.4;color:#fff;font-weight:600;word-break:keep-all;overflow-wrap:normal;vertical-align:middle;"><span leaf="">{{标签1}}</span></span>
       <span style="display:inline-block;margin-left:4px;margin-top:4px;text-align:center;background:rgba(255,255,255,0.2);padding:2px 7px;border-radius:3px;font-size:8px;line-height:1.4;color:#fff;font-weight:600;word-break:keep-all;overflow-wrap:normal;vertical-align:middle;"><span leaf="">{{标签2}}</span></span>
@@ -173,13 +173,13 @@
 ```html
 <section style="margin:0 20px 32px;">
   <section style="display:flex;align-items:center;margin-bottom:10px;">
-    <p style="font-size:10px;color:#9CA3AF;margin:0;text-transform:uppercase;letter-spacing:2px;font-weight:600;">
+    <p style="font-size:10px;color:#646b78;margin:0;text-transform:uppercase;letter-spacing:2px;font-weight:600;">
       <span leaf="">{{N}} PARTS</span>
     </p>
   </section>
   <section style="display:flex;width:100%;max-width:100%;box-sizing:border-box;align-items:stretch;">
     <!-- 第一个（当前高亮，绿色背景） -->
-    <section style="display:block;flex:1;min-width:0;box-sizing:border-box;background:linear-gradient(135deg,#059669,#10B981);border-radius:12px;padding:12px 8px;margin-right:8px;word-break:break-word;overflow-wrap:anywhere;">
+    <section style="display:block;flex:1;min-width:0;box-sizing:border-box;background:linear-gradient(135deg,#046846,#047857);border-radius:12px;padding:12px 8px;margin-right:8px;word-break:break-word;overflow-wrap:anywhere;">
       <p style="font-size:9px;font-weight:700;color:rgba(255,255,255,0.7);letter-spacing:1px;margin:0 0 5px;">
         <span leaf="">PART {{编号}}</span>
       </p>
@@ -192,25 +192,25 @@
     </section>
     <!-- 后续章节（白色背景），按需重复 -->
     <section style="display:block;flex:1;min-width:0;box-sizing:border-box;background:#fff;border:1px solid #E5E7EB;border-radius:12px;padding:12px 8px;margin-right:8px;box-shadow:0 2px 6px rgba(0,0,0,0.04);word-break:break-word;overflow-wrap:anywhere;">
-      <p style="font-size:9px;font-weight:700;color:#9CA3AF;letter-spacing:1px;margin:0 0 5px;">
+      <p style="font-size:9px;font-weight:700;color:#646b78;letter-spacing:1px;margin:0 0 5px;">
         <span leaf="">PART 02</span>
       </p>
       <p style="font-size:13px;font-weight:800;color:#111827;margin:0 0 3px;line-height:1.5;min-height:39px;word-break:break-word;overflow-wrap:anywhere;">
         <span leaf="">{{章节名}}</span>
       </p>
-      <p style="font-size:10px;color:#9CA3AF;margin:0;">
+      <p style="font-size:10px;color:#646b78;margin:0;">
         <span leaf="">{{副标题}}</span>
       </p>
     </section>
     <!-- 最后一个（写在最后） -->
     <section style="display:block;flex:1;min-width:0;box-sizing:border-box;background:#fff;border:1px solid #E5E7EB;border-radius:12px;padding:12px 8px;box-shadow:0 2px 6px rgba(0,0,0,0.04);word-break:break-word;overflow-wrap:anywhere;">
-      <p style="font-size:9px;font-weight:700;color:#9CA3AF;letter-spacing:1px;margin:0 0 5px;">
+      <p style="font-size:9px;font-weight:700;color:#646b78;letter-spacing:1px;margin:0 0 5px;">
         <span leaf="">PART ///</span>
       </p>
       <p style="font-size:13px;font-weight:800;color:#111827;margin:0 0 3px;line-height:1.5;min-height:39px;word-break:break-word;overflow-wrap:anywhere;">
         <span leaf="">写在最后</span>
       </p>
-      <p style="font-size:10px;color:#9CA3AF;margin:0;">
+      <p style="font-size:10px;color:#646b78;margin:0;">
         <span leaf="">{{副标题}}</span>
       </p>
     </section>
@@ -231,7 +231,7 @@
       <p style="margin:0;font-size:28px;font-weight:900;color:#059669;line-height:1;letter-spacing:-2px;">
         <span leaf="">{{编号}}</span>
       </p>
-      <p style="margin:0;font-size:8px;font-weight:700;color:#D1D5DB;letter-spacing:2px;">
+      <p style="margin:0;font-size:8px;font-weight:700;color:#646b78;letter-spacing:2px;">
         <span leaf="">PART</span>
       </p>
     </section>
@@ -240,7 +240,7 @@
       <p style="margin:0 0 1px;font-size:17px;font-weight:900;color:#111827;letter-spacing:0.3px;">
         <span leaf="">{{中文标题}}</span>
       </p>
-      <p style="margin:0;font-size:11px;font-weight:600;color:#9CA3AF;letter-spacing:1.5px;">
+      <p style="margin:0;font-size:11px;font-weight:600;color:#646b78;letter-spacing:1.5px;">
         <span leaf="">{{ENGLISH · 英文副标题}}</span>
       </p>
     </section>
@@ -429,7 +429,7 @@
 ```html
 <section style="background:#FFF;border:1px dashed #BBF7D0;border-radius:8px;padding:14px 16px;margin-bottom:24px;text-align:center;">
   <p style="margin:0;line-height:1.6;">
-    <span style="font-size:15px;color:#059669;font-weight:bold;border-bottom:3px solid #FDE68A;padding-bottom:2px;"><span leaf="">{{亮点内容}}</span></span>
+    <span style="font-size:15px;color:#047D59;font-weight:bold;border-bottom:3px solid #FDE68A;padding-bottom:2px;"><span leaf="">{{亮点内容}}</span></span>
   </p>
 </section>
 ```
@@ -442,7 +442,7 @@
     <span leaf="">{{引导语}}</span>
   </p>
   <p style="margin:0;line-height:1.6;">
-    <span style="font-size:15px;color:#059669;font-weight:bold;border-bottom:3px solid #FDE68A;padding-bottom:2px;"><span leaf="">{{亮点内容}}</span></span>
+    <span style="font-size:15px;color:#047D59;font-weight:bold;border-bottom:3px solid #FDE68A;padding-bottom:2px;"><span leaf="">{{亮点内容}}</span></span>
   </p>
 </section>
 ```
@@ -452,7 +452,7 @@
 ```html
 <section style="background:#FFF;border:1px dashed #BBF7D0;border-radius:8px;padding:14px 16px;margin-bottom:24px;text-align:center;">
   <p style="margin:0 0 6px;line-height:1.6;">
-    <span style="font-size:15px;color:#059669;font-weight:bold;border-bottom:3px solid #FDE68A;padding-bottom:2px;"><span leaf="">{{高亮内容}}</span></span>
+    <span style="font-size:15px;color:#047D59;font-weight:bold;border-bottom:3px solid #FDE68A;padding-bottom:2px;"><span leaf="">{{高亮内容}}</span></span>
   </p>
   <p style="font-size:13px;color:#9CA3AF;margin:0;line-height:1.5;">
     <span leaf="">{{补充说明}}</span>

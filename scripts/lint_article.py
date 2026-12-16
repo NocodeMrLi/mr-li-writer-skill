@@ -8,7 +8,8 @@ import sys
 from pathlib import Path
 
 try:
-    from reader_text import source_notes, plain_language_notes, process_leaks, prose_only, table_header, transition_signals
+    from reader_text import (headline_quote_notes, plain_language_notes, process_leaks, prose_only,
+                             recurring_voice_notes, source_notes, table_header, transition_signals)
     from source_governance import (
         compile_named_source_regex,
         has_commercial_source_exposure,
@@ -16,7 +17,8 @@ try:
         source_role_names,
     )
 except ImportError:
-    from scripts.reader_text import source_notes, plain_language_notes, process_leaks, prose_only, table_header, transition_signals
+    from scripts.reader_text import (headline_quote_notes, plain_language_notes, process_leaks, prose_only,
+                             recurring_voice_notes, source_notes, table_header, transition_signals)
     from scripts.source_governance import (
         compile_named_source_regex,
         has_commercial_source_exposure,
@@ -533,6 +535,9 @@ def main():
         except (OSError, ValueError):
             print("[错误] 对读材料须为可读、非空的 UTF-8 文件。", file=sys.stderr)
             return 2
+        if not args.source_text:
+            for cue in headline_quote_notes(source, visible.split("\n", 1)[0]):
+                print("[对读] " + cue)
         missing = missing_figures(text, source)
         if missing:
             print("[核数] 素材中的 " + "、".join(missing) + " 在正文没找到相同写法，请核对是否需要保留。")
@@ -561,9 +566,11 @@ def main():
         if names != ([expected] if expected else []):
             errors.append("署名与本篇指定不符。核对独立的“文｜姓名”行，未要求署名时删去旧署名。")
     check_outline = bool(args.compare_with) and recurring_outline(text)
+    comparisons = []
     for previous in args.compare_with:
         try:
             previous_text = previous.read_text(encoding="utf-8")
+            comparisons.append(previous_text)
             other = prose_only(previous_text)
         except (OSError, UnicodeError) as exc:
             print("[错误] 无法读取对照稿 %s: %s" % (previous, exc))
@@ -575,6 +582,7 @@ def main():
         if edges:
             warnings.append("与 %s 的%s措辞相似。对照切口、判断和落点，必要事实与作者原话照留。"
                             % (previous, "、".join(edges)))
+    warnings.extend(recurring_voice_notes(text, comparisons))
     opening_sample = prose[:220]
     narrator = re.search(
         r"(?:视频|截图|群聊记录|原文|这篇文章|这段素材)(?:中|里)?(?:可以看到|提到|有一句话|说到)|看完这段素材",

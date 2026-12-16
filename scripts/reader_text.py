@@ -232,11 +232,45 @@ def article_context_notes(visible):
             break
 
 
+def recurring_voice_notes(article, recent):
+    """Notice a repeated approach in distinct, explicitly provided drafts."""
+    def narration(text):
+        visible = prose_only(text, skip_references=True)
+        visible = re.sub(r'"[^"\n]*"|『[^』]*』|‘[^’]*’|\*\*|__', "", visible)
+        return "\n".join(line.strip() for line in visible.splitlines()
+                         if line.strip() and not re.match(r"^\s*(?:文\s*[｜|]|!\[|[|<])", line))
+
+    if not recent:
+        return
+    if not isinstance(recent, (list, tuple)) or not all(isinstance(t, str) for t in recent):
+        raise ValueError("往期稿件请用文本列表或元组")
+    current = narration(article)
+    patterns = (
+        (r"^(?:不妨|比如|试着)?(?:假设|假如|设想一下|想象一下|试想)",
+         "假设开场。能从眼前的选择或已有记录说起吗？需要设例时，仍得让人知道它是假设。"),
+        (r"^(?:你有没有|你是不是|你是否|不知道你有没有|有没有过)[^。！？\n]{1,50}[？?]",
+         "向读者提问开场。哪篇确实需要读者先回想一下，哪篇可以直接给答案？"),
+        (r"(?:^|[。！？\n])(?:写在最后[，：。]?|最后(?:我)?(?:再)?(?:想说|说一句|说一声))[^\n]{0,85}$",
+         "提醒读者要收尾了。把末段放回上一段试读，提醒本身有用就留。"),
+    )
+    comparisons = {narration(text) for text in recent} - {"", current}
+    for pattern, question in patterns:
+        if re.search(pattern, current) and sum(bool(re.search(pattern, row)) for row in comparisons) >= 2:
+            yield "本篇和至少两篇对照稿都用" + question
+
+
 def plain_language_notes(text):
     """Return contextual questions, never edits. Include headings and table cells."""
     visible = prose_only(text, keep_headings=True, skip_references=True, boundary="—")
     visible = re.sub(r'"[^"\n]*"|『[^』\n]*』', " ", visible)
     visible = re.sub(r"\*\*|__", "", visible)
+    silence = re.search(r"咽(?:了)?回去|没(?:有)?说出口|没(?:有)?问出口|没(?:有)?发出去", visible)
+    if silence:
+        after = visible[silence.end():silence.end() + 170]
+        reply = re.search(r"接(?:了|着|上|过)?一句|回(?:了|过)?一句|回答(?:道|说|了)|追问(?:道|说|了)", after)
+        if reply and not re.search(r"说了|告诉|问了|发了|开口|听见|听到|看见|聊到|提起", after[:reply.start()]):
+            yield (f"前面写“{silence[0]}”，后面却有“{reply[0]}”。对方听见或看见了什么，"
+                   "能接上这句话？若已换了场景，让读者跟得上。")
     yield from article_context_notes(visible)
     yield from repeated_explanations(visible)
     rhythm = list(repeated_rhythm(visible))
@@ -274,6 +308,23 @@ def plain_language_notes(text):
         yield f"这句开头的“{word * 2}”是有意重复，还是删接时多留了一个字？"
 
 
+def headline_quote_notes(source, headline):
+    """Read the words just before an excerpt, even in an otherwise accurate title."""
+    if headline.startswith("#"):
+        source = re.sub(r"\s+", "", source)
+        title = re.sub(r"[\s*]", "", headline)
+        qualifiers = r"可能|也许|或许|预计|有望|未必|暂时|不再|不一定|不能|不会|不打算"
+        for quoted in re.finditer(r"“([^”]{3,32})”|「([^」]{3,32})」", title):
+            phrase = quoted[1] or quoted[2]
+            if re.search(qualifiers, title[max(0, quoted.start() - 10):quoted.end()]):
+                continue
+            original = re.search(rf"(?:{qualifiers})[^。！？；，：“”]{{0,6}}{re.escape(phrase)}", source)
+            if original:
+                yield (f"标题摘引“{phrase}”，原文有“{original[0]}”。"
+                       "截短后有没有把可能性写成决定，或改变原意？")
+                break
+
+
 def source_notes(source, article):
     """Point the editor to changes in scope. Absence of a match is not proof."""
     def chunks(text):
@@ -284,6 +335,7 @@ def source_notes(source, article):
     rows = [s.strip() for s in visible.splitlines() if s.strip()]
     if not rows:
         return
+    yield from headline_quote_notes(source, rows[0])
     yield from quantity_notes(source, visible)
     for token in re.finditer(r"(?<=[一-鿿])\s+([a-z]{5,})\s+(?=[一-鿿])", visible):
         if token[1] not in source:

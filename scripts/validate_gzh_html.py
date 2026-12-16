@@ -11,11 +11,13 @@ import sys
 from html.parser import HTMLParser
 
 
-FORBIDDEN = [
+FORBIDDEN_TAGS = [
     (re.compile(r"<style[\s>]", re.I), "ERROR", "<style> 标签会被过滤，样式必须内联"),
     (re.compile(r"<script[\s>]", re.I), "ERROR", "<script> 标签会被过滤"),
     (re.compile(r"</?div[\s>]", re.I), "ERROR", "<div> 会被改写，请用 <section>"),
     (re.compile(r"<link[\s>]", re.I), "ERROR", "外部 <link>（CSS/字体）会被过滤"),
+]
+FORBIDDEN_STYLES = [
     (re.compile(r"position\s*:\s*(fixed|absolute|sticky)", re.I), "ERROR", "position fixed/absolute/sticky 不被支持"),
     (re.compile(r"float\s*:", re.I), "ERROR", "float 不被支持"),
     (re.compile(r"@media", re.I), "ERROR", "@media 媒体查询不被支持"),
@@ -66,9 +68,15 @@ class LeafChecker(HTMLParser):
         self.unwrapped = []
         self.half_punct = []
         self.forbidden_attrs = []
+        self.styles = []
+        self.has_content = False
 
     def handle_starttag(self, tag, attrs):
         ad = dict(attrs)
+        if ad.get("style"):
+            self.styles.append(ad["style"])
+        if tag == "img" and ad.get("src"):
+            self.has_content = True
         for attr_name, _attr_value in attrs:
             if attr_name in {"class", "id"}:
                 self.forbidden_attrs.append((tag, attr_name))
@@ -94,9 +102,12 @@ class LeafChecker(HTMLParser):
 
     def handle_data(self, data):
         text = data.strip()
-        if not text or not CJK.search(text):
+        if not text:
             return
         if any(t in SKIP_TAGS for t, _, _ in self.stack):
+            return
+        self.has_content = True
+        if not CJK.search(text):
             return
         if self.leaf_depth == 0:
             parent = self.stack[-1][0] if self.stack else "(root)"
@@ -266,10 +277,20 @@ def validate_marker_runs(numbers, label):
 
 def validate(html, name="<input>"):
     errors, warnings = [], []
-    for rx, level, msg in FORBIDDEN:
-        hits = len(rx.findall(html))
-        if hits:
-            (errors if level == "ERROR" else warnings).append("%s（命中 %d 处）" % (msg, hits))
+    checker = LeafChecker()
+    try:
+        checker.feed(html)
+        checker.close()
+    except Exception as exc:
+        errors.append("HTML 解析中断: %s" % exc)
+    if not checker.has_content:
+        errors.append("公众号 HTML 正文为空")
+    # CSS examples in a tutorial are reader text, not layout instructions.
+    for rules, target in ((FORBIDDEN_TAGS, html), (FORBIDDEN_STYLES, "\n".join(checker.styles))):
+        for rx, level, msg in rules:
+            hits = len(rx.findall(target))
+            if hits:
+                (errors if level == "ERROR" else warnings).append("%s（命中 %d 处）" % (msg, hits))
     if RAW_MARKDOWN_TABLE.search(html):
         errors.append("检测到未转换的 Markdown 表格；必须渲染为语义化 <table> 后再交付")
     if TABLE_KEEP_ALL.search(html):
@@ -284,12 +305,6 @@ def validate(html, name="<input>"):
         warnings.append("响应式滚动校验中断: %s" % exc)
     if scroll_checker.invalid:
         errors.append("；".join(dict.fromkeys(scroll_checker.invalid)))
-
-    checker = LeafChecker()
-    try:
-        checker.feed(html)
-    except Exception as exc:
-        warnings.append("HTML 解析中断: %s" % exc)
 
     attr_hits = [attr for _tag, attr in checker.forbidden_attrs]
     if "class" in attr_hits:
@@ -335,14 +350,18 @@ def main():
         name = "<stdin>"
     else:
         try:
-            with open(args.file, encoding="utf-8", errors="replace") as f:
+            with open(args.file, encoding="utf-8") as f:
                 source = f.read()
-        except OSError as exc:
+        except (OSError, UnicodeError) as exc:
             print("[阻断] 无法读取 HTML 文件: %s" % args.file)
             print("原因: %s" % exc)
             return 2
         name = args.file
 
+    return report(source, name)
+
+
+def report(source, name):
     errors, warnings, leaf_n = validate(source, name)
     print("公众号 HTML 合规校验: %s" % name)
     print("span leaf 包裹: %d 处" % leaf_n)

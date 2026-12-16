@@ -219,6 +219,7 @@ __marimo__/
 
 # Mr.Li Writer
 .DS_Store
+/.planning/
 findings.md
 progress.md
 task_plan.md

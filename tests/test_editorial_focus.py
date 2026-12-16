@@ -50,7 +50,7 @@ class ReleaseEvidenceTests(unittest.TestCase):
         source = "https://example.org/news\n相机软件更新，新增离线修图。\n此前其他工具也能离线修图。"
         self.assertFalse(_news_request(brief, source))
         self.assertIn("3. 此前其他工具", reading_request(brief, source))
-        self.assertTrue(_news_request(brief, "https://example.org/news\n音乐节发布演出日程。"))
+        self.assertFalse(_news_request(brief, "https://example.org/news\n音乐节发布演出日程。"))
 
     def test_only_selected_source_lines_are_highlighted(self):
         source = "客户端上线新功能。\n平板也能用了。\n去年只支持电脑。"

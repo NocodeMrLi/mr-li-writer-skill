@@ -170,3 +170,27 @@ class StoryTests(unittest.TestCase):
         respond = Mock(side_effect=[audit(), audit({"old": "6月1日", "new": ""}), audit()])
         self.assertNotIn("6月1日", audit_story(self.brief, source, bad, respond))
         self.assertEqual(bad, audit_story(self.brief, source + "\n6月1日举行画展。", bad, Mock(return_value=audit())))
+
+
+class HostLookupTests(unittest.TestCase):
+    def test_search_output_formats(self):
+        for raw in ('["旧版公告"\n"同行实测"]', '```json\n["旧版公告", "同行实测"]\n```',
+                    '["旧版公告"]\n["同行实测"]', '```\n旧版公告\n同行实测\n```'):
+            self.assertEqual(queries(raw), ["旧版公告", "同行实测"])
+
+    def test_lookup_precedes_selection_and_audit(self):
+        replies = {"search": "旧版公告", "read": "[]", "draft": "# 开馆\n\n旧馆仍开门。", "audit": audit()}
+        calls = {}
+        def respond(stage, text):
+            calls[stage] = text
+            return replies[stage]
+        lookup = Mock(return_value=[("https://example.org/old", "旧馆此前也开放。")])
+        compose(StoryTests.brief, StoryTests.source, respond, lookup=lookup)
+        lookup.assert_called_once_with(["旧版公告"])
+        self.assertEqual(list(calls), list(replies))
+        for stage in ("read", "draft", "audit"):
+            self.assertIn("旧馆此前也开放", calls[stage])
+        calls.clear()
+        compose("只根据原文写公众号文章", StoryTests.source, respond, lookup=lookup)
+        self.assertNotIn("search", calls)
+        self.assertEqual(lookup.call_count, 1)
