@@ -75,3 +75,39 @@ def compare(prompts, candidates, respond, *, seed=None):
         blind.append(drafts)
         key.append(mapping)
     return blind, key
+
+
+def blind_reading(versions, *, seed=None):
+    """Prepare two opposed orders. Share the anonymous copy, never its key."""
+    if not isinstance(versions, Mapping) or len(versions) < 2:
+        raise ValueError("需要同一题的至少两份稿件")
+    groups = {}
+    for version, copy in versions.items():
+        groups.setdefault(_text(copy).strip(), []).append(_text(version))
+    if len(groups) > len(ascii_uppercase):
+        raise ValueError("一题最多比较二十六份不同的稿件")
+    choices = sorted(groups)
+    random.Random(seed).shuffle(choices)
+    rounds = []
+    for order in (choices, reversed(choices)):
+        drafts = dict(zip(ascii_uppercase, order))
+        rounds.append((drafts, {label: groups[text][:] for label, text in drafts.items()}))
+    return rounds
+
+
+def pairwise(key, ranking, left, right):
+    """Decode an entire ranking, e.g. B>A=C. Return 1, 0, -1 for left vs right."""
+    groups = [group.split("=") for group in _text(ranking).strip().split(">")]
+    labels = [label for group in groups for label in group]
+    if len(labels) != len(key) or set(labels) != set(key):
+        raise ValueError("每个匿名代号须恰好出现一次，允许并列")
+    positions = {}
+    for place, group in enumerate(groups):
+        for label in group:
+            for version in key[label]:
+                if version in positions:
+                    raise ValueError("版本映射重复")
+                positions[version] = place
+    if left not in positions or right not in positions:
+        raise ValueError("缺少待比较的版本")
+    return (positions[left] < positions[right]) - (positions[left] > positions[right])

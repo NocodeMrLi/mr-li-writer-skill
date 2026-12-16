@@ -67,3 +67,35 @@ class StrategyLab(unittest.TestCase):
         self.assertEqual(propose([("旧文", "改稿")], lambda *_: "读" * 60), "读" * 60)
         with self.assertRaises(ValueError):
             propose([("旧文", "改稿")], lambda *_: "读" * 61)
+
+
+class BlindReadingTests(unittest.TestCase):
+    def test_reverse_order_hides_version_and_collapses_unchanged_prose(self):
+        from scripts.strategy_lab import blind_reading, pairwise
+        entries = {"raw": "还没呢。", "old": "没有。", "new": "还没呢。\n"}
+        rounds = blind_reading(entries, seed=42)
+        self.assertEqual(rounds, blind_reading(entries, seed=42))
+        first, second = rounds
+        self.assertEqual(list(first[0].values()), list(second[0].values())[::-1])
+        for copy, key in rounds:
+            self.assertEqual(set(copy), {"A", "B"})
+            preferred = next(k for k, v in copy.items() if v == "还没呢。")
+            ranking = preferred + ">" + ("B" if preferred == "A" else "A")
+            self.assertEqual(pairwise(key, ranking, "new", "old"), 1)
+            self.assertEqual(pairwise(key, ranking, "new", "raw"), 0)
+            self.assertEqual(pairwise(key, "A=B", "new", "old"), 0)
+
+    def test_no_forced_winner_or_silently_discarded_version(self):
+        from scripts.strategy_lab import blind_reading, pairwise
+        for copy, key in blind_reading({"raw":"行。", "new":"行。"}):
+            self.assertEqual(copy, {"A":"行。"})
+            self.assertEqual(pairwise(key, "A", "raw", "new"), 0)
+        key = {"A":["a"],"B":["b"],"C":["c"]}
+        self.assertEqual(pairwise(key, "C>A=B", "a", "c"), -1)
+        for broken in ("A>B", "A=A>B>C", "A=B>C>D", "AB>C", "A=>B>C", "A>B>C>", None):
+            with self.assertRaises(ValueError):
+                pairwise(key, broken, "a", "c")
+        with self.assertRaises(ValueError):
+            pairwise(key, "A>B>C", "a", "missing")
+        with self.assertRaises(ValueError):
+            blind_reading({"a":"一篇", "b":"  "})

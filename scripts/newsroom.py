@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SECTIONS = {"read": "试读", "revise": "作者改稿", "check": "核对", "finish": "签发", "proof": "校样", "final": "对读定稿"}
 STAGES = ("draft", *SECTIONS)
 # The shared editing guidance is part of the final pass, not another model call.
-SECTIONS = {**SECTIONS, "polish": "把话写自然"}
+SECTIONS = {**SECTIONS, "polish": "把话写自然", "compare": "改完和原稿对读"}
 
 
 def before(text, heading):
@@ -68,7 +68,7 @@ def caption_request(task):
 def stage_text(stage, skill=None):
     if skill is None:
         skill = (ROOT / "SKILL.md").read_text(encoding="utf-8")
-        if stage != "polish":
+        if stage not in ("polish", "compare"):
             ref = "references/editing-stages.md"
             if not re.search(rf"(?<![A-Za-z0-9_./-]){re.escape(ref)}(?![A-Za-z0-9_./-])", skill):
                 raise ValueError(f"SKILL.md 未引用 {ref}")
@@ -82,6 +82,8 @@ def stage_text(stage, skill=None):
         raise ValueError(f"技能章节为空 {heading}")
     if stage == "final":
         instructions += "\n\n" + stage_text("polish", skill)
+        if "\n### 改完和原稿对读\n" in skill:
+            instructions += "\n\n" + stage_text("compare", skill)
     return instructions
 
 
@@ -99,7 +101,7 @@ def request(stage, task, article="", feedback=""):
     if stage == "draft":
         skill = (ROOT / "SKILL.md").read_text(encoding="utf-8")
         voice = (ROOT / "references/humanize-rules.md").read_text(encoding="utf-8")
-        return "\n\n".join([task, before(skill, "## 按本次委托处理"), before(voice, "## 改一句话前，先看它原来说了什么")])
+        return "\n\n".join([task, before(skill, "### 改完和原稿对读"), before(voice, "## 改一句话前，先看它原来说了什么")])
     instructions = stage_text(stage)
     if stage == "final":
         result = f"待核校样\n{article}\n\n原委托和资料\n{task}"

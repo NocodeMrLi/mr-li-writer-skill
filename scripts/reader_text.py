@@ -325,6 +325,62 @@ def headline_quote_notes(source, headline):
                 break
 
 
+def personal_claim_notes(source, article):
+    """Point out first-person claims to verify, including dates on a new action."""
+    seen = set()
+    first_person = "我" in article
+    for line in re.split(r"(?<=[。！？])|\n", article):
+        if re.search(r"假如|如果|要是|[？?]", line):
+            continue
+        for clause in re.split(r"[，；,;]", line):
+            clause = clause.strip()
+            if not clause or clause in source or clause in seen:
+                continue
+            reason = ""
+            if re.search(r"我.{0,12}(?:故意|特意|有意|刻意|本想|打算|留了.{0,8}余地|没.{1,6}过)", clause):
+                reason = "这是本人说过的打算或经历吗？没提到做过，不等于没做过。"
+            elif first_person and re.search(
+                r"(?:[一二三四五六七八九十0-9]{1,2}月|昨[天晚]|上周[一二三四五六日天]?).{0,5}"
+                r"(?:报[名到]|加入|入[职学群队]|认识|见面|搬[家来]|签约|开业)", clause
+            ):
+                reason = "这个时间修饰哪件事？相邻的两件事未必发生在同一天。"
+            if reason:
+                yield f"“{clause[:72]}”{reason}"
+                seen.add(clause)
+                if len(seen) == 3:
+                    return
+
+
+def participation_notes(source, article):
+    """An invitation or a reservation alone does not locate a participant."""
+    pairs = (
+        (r"(?:留|订|预留|安排).{0,14}(?:座位|位子|座席|位置|排的座)", r"(?:坐在|坐到|落座|入座)"),
+        (r"(?:订|留|安排).{0,10}(?:住宿|酒店|房间|旅馆|宾馆)", r"(?:住进|入住|住在)"),
+        (r"(?:受邀|获邀|邀请|获准参加|获得名额)", r"(?:出席了|参加了|到场了|去了现场)"),
+    )
+    for setup, action in pairs:
+        if not re.search(setup, source):
+            continue
+        seen = set()
+        for sentence in re.split(r"(?<=[。！？])|\n", article):
+            if re.search(r"如果|要是|假如|假设|[？?]", sentence):
+                continue
+            for clause in re.split(r"[，；,;]", sentence):
+                clause = clause.strip()
+                match = re.search(action, clause)
+                if not match or clause in source or clause in seen:
+                    continue
+                if re.search(r"可能|是否|未必|并未|尚未|[没未不](?:有|能|会)?$", clause[:match.start()]):
+                    continue
+                yield (f"“{clause[:72]}”写的是实际发生的动作。"
+                       "材料里除了邀请或安排，有人确认当事人照做了吗？核对人和地点，不要替他补上这一步。")
+                seen.add(clause)
+                if len(seen) >= 3:
+                    break
+            if len(seen) >= 3:
+                break
+
+
 def source_notes(source, article):
     """Point the editor to changes in scope. Absence of a match is not proof."""
     def chunks(text):
@@ -335,6 +391,8 @@ def source_notes(source, article):
     rows = [s.strip() for s in visible.splitlines() if s.strip()]
     if not rows:
         return
+    yield from participation_notes(source, visible)
+    yield from personal_claim_notes(source, visible)
     yield from headline_quote_notes(source, rows[0])
     yield from quantity_notes(source, visible)
     for token in re.finditer(r"(?<=[一-鿿])\s+([a-z]{5,})\s+(?=[一-鿿])", visible):
