@@ -255,7 +255,7 @@ def _inspect(brief, source, article):
 {_scope_conflict(source, article)}
 {_progress_conflict(source, article)}
 共{len(lines)}个非空行，含标题。逐行核对原始依据，尤其留意时间、程度、比较对象、适用条件和因果。原文成立而稿中的断言仍可能出错，就收窄断言或删去无依据的猜测。标题也要单独核实。
-改动只限具体问题。原话说得通的地方不要换词。保留有理由的判断和自然的停顿、补充。改后连读相邻两段，检查主语、指代和语气。
+改动只限具体问题。分清作者从事实看出了什么，和他多断定了什么。只收回没有依据的部分，保留仍然成立的观察和原来的说法。改后连读相邻两段，检查主语、指代和语气。
 只返回 JSON 对象，checks 是按顺序每行一句简短中文核查理由的数组，edits 是修改数组。每项修改含 old 和 new，old 必须从稿中逐字复制且唯一，new 为改后的文字，整句删掉用空字符串。不要交叉改动，不能加数字或引语。没有问题时 edits 给空数组，checks 也必须写。"""
 
 
@@ -689,6 +689,22 @@ def _author_edit(brief, source, article, respond, *, recent=()):
         return article, review
 
 
+def _kept_neighbours(original, replacement, flags):
+    """The local editor replaces a line, but its brief may concern just one sentence."""
+    targets = [match.span() for part in set(flags) if part in original
+               for match in re.finditer(re.escape(part), original)]
+    cursor = 0
+    for sentence in re.finditer(r".+?(?:[。！？]+[”’」』]*|$)", original):
+        if any(start < sentence.end() and end > sentence.start() for start, end in targets):
+            continue
+        text = sentence.group().strip()
+        position = replacement.find(text, cursor)
+        if position < 0:
+            return False
+        cursor = position + len(text)
+    return True
+
+
 def _line_edit(article, source, respond, *, review=""):
     """Read for expression without the newswire's wording or the fact checker's notes."""
     if len(article) < 450 or len(article.splitlines()) < 3:
@@ -726,6 +742,8 @@ def _line_edit(article, source, respond, *, review=""):
                             if any(j in focus for j in (i - 1, i, i + 1)))
         attention = ("这是从原稿中摘出的几处，编号不连续时不要跨段连接。只处理第"
                      + "、".join(map(str, sorted(focus))) + "行。其余行供参考。"
+                     "这些行里也只动下列片段所在的句子，保留同段其他原句和顺序。\n"
+                     + json.dumps(list(dict.fromkeys(flags)), ensure_ascii=False) + "\n"
                      "标题里只预告感受的半句话可以去掉。正文中，有什么事让作者这样想？"
                      "如果读者从上下文已经知道了，删掉多余的提示就行。")
     if context:
@@ -785,6 +803,8 @@ def _line_edit(article, source, respond, *, review=""):
             for quote in re.findall(r'“([^“”"\n]+)”', original):
                 replacement = replacement.replace(f'"{quote}"', f"“{quote}”")
             if replacement == original:
+                continue
+            if flags and not _kept_neighbours(original, replacement, flags):
                 continue
             patch = {"old": original, "new": replacement}
             try:

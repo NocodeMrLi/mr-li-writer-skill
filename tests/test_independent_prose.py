@@ -6,6 +6,27 @@ from scripts.story_check import _line_edit
 class IndependentProseTests(unittest.TestCase):
     text = '# 阅览室\n\n这句话值得多说两句。\n\n馆长说“别跑”。\n\n' + '下午关门。' * 100
 
+    def test_an_aside_does_not_let_the_editor_erase_the_observation_next_to_it(self):
+        aside = "这件事值得琢磨。"
+        voice = "车开过来那几秒，两个人得把意思对上。"
+        draft = self.text.replace("这句话值得多说两句。", aside + voice)
+        for proposal in ("删除此段", "乘客要和司机沟通。", aside):
+            with self.subTest(proposal=proposal):
+                self.assertEqual(_line_edit(draft, "", lambda *_: "〔2〕" + proposal), draft)
+        self.assertEqual(_line_edit(draft, "", lambda *_: "〔2〕" + voice),
+                         draft.replace(aside, ""))
+
+    def test_focus_can_cross_sentences_but_cannot_drop_a_repeated_reply(self):
+        import json
+        voice = "带了带了。"
+        aside = "这点应该明白。显然，道理很简单。"
+        draft = self.text.replace("这句话值得多说两句。", voice + aside + voice)
+        review = json.dumps([{"稿中原句": "应该明白。显然"}])
+        def revise(text):
+            return _line_edit(draft, "", lambda *_: "〔2〕" + text, review=review)
+        self.assertEqual(revise(voice), draft)
+        self.assertEqual(revise(voice * 2), draft.replace(aside, ""))
+
     def test_valid_edit_survives_unrelated_unsafe_claim(self):
         for reply in ('〔2〕删除此段\n〔3〕共有五百人。',
                       '[{"line":2,"new":""},{"line":3,"new":"共有五百人。"}]'):
