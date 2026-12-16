@@ -5,12 +5,12 @@ from collections import Counter
 
 if __package__:
     from .human_writing import FIRSTHAND
-    from .spoken_copy import requested_title
-    from .verified_edits import _claims
+    from .spoken_copy import body_only, requested_title
+    from .verified_edits import _LEAD, _SPEAKER, _claims
 else:
     from human_writing import FIRSTHAND
-    from spoken_copy import requested_title
-    from verified_edits import _claims
+    from spoken_copy import body_only, requested_title
+    from verified_edits import _LEAD, _SPEAKER, _claims
 
 
 HEADING = re.compile(r"^[ \t]{0,3}(#{1,6})[ \t]+(\S[^\r\n]*)(?=\r?$)", re.M)
@@ -18,6 +18,8 @@ BLOCK_MARKERS = re.compile(
     r"(?im)^[ \t]*(?:`{3,}|~{3,}|<!--|<h[1-6]\b|[>|]|[-+*][ \t]|\d+[.)][ \t]|(?:-{3,}|=+)[ \t]*$)"
 )
 QUOTES = re.compile(r'“[^”]*”|‘[^’]*’|「[^」]*」|『[^』]*』|"[^"\n]*"')
+# “来吗？”我问她。 belongs together. 我答：“来。” starts another turn.
+SPEECH_TAG = re.compile(rf"[一-鿿·]{{1,15}}{_SPEAKER}(?:[我你他她您]们?)?(?=[，。！？、,.!? \t]|$)")
 LIMITS = re.compile(
     r"\d+(?:[.,]\d+)*[%％]?|可能|也许|或许|大约|至少|至多|最多|仅限|除外|除非|只有|只要|才能|如果|"
     r"未必|尚未|还没|不一定|[没不未仅]"
@@ -80,21 +82,29 @@ def _kept_paragraphs(body, result, *, source=""):
     return True
 
 
-def _cut_scope(brief):
+def _cut_scope(brief, source=""):
+    # Punctuation and verbs inside a quoted deletion belong to the copy.
+    # Retain offsets so the literal can be recovered from this clause alone.
+    instruction = QUOTES.sub(lambda m: " " * len(m[0]), brief)
     # Explicit permission to rewrite takes precedence over "只删…" in a
     # description of an unsuccessful previous edit.
-    if REWRITE.search(brief):
+    if REWRITE.search(instruction):
         return ""
     match = re.search(r"(?<![别不能要])((?:开头|起头|结尾|末尾|收尾)?)"
                       r"(?:只|仅)(?:需(?:要)?|能|要)?"
-                      r"(?:删[除去掉减]?|(?:去掉|拿掉)(?=[^，。；\n]{0,8}(?:套话|空话|废话|整句)))"
-                      r"([^，。；\n]*)", brief)
+                      r"(删[除去掉减]?|去掉|拿掉)"
+                      r"([^，,。；;\n]*)", instruction)
     if not match:
         return ""
-    target = match[1] + match[2]
-    literal = re.search(r"[‘“「『\"]([^’”」』\"\n]+)[’”」』\"]", target)
+    target = match[1] + match[3]
+    quote = QUOTES.search(brief, *match.span(3))
+    literal = quote[0][1:-1] if quote else ""
+    # 去掉 can also request a change of register, e.g. 去掉最后一段的公文腔.
+    if match[2] in ("去掉", "拿掉") and not re.search(r"套话|空话|废话|整句|句[ \t]*$", target):
+        if not literal or literal not in source:
+            return ""
     if literal:
-        return ("literal", literal[1])
+        return ("literal", literal)
     single = re.search(r"[一1那首末]句", target)
     if not re.search(r"句|空话|套话|废话|段|结尾|开头|末尾|收尾", target):
         return ""
@@ -112,7 +122,8 @@ def _only_removed(original, edited, scope):
         word = scope[1]
         return any(original[:m.start()] + original[m.end():] == edited
                    for m in re.finditer(re.escape(word), original))
-    before, after = list(passages(original)), list(passages(edited))
+    before = list(passages(original, split_turns=True))
+    after = list(passages(edited, split_turns=True))
     if not after:
         return False
     if scope in ("first", "last") and len(before) - len(after) > 1:
@@ -187,7 +198,7 @@ def polish_excerpt(brief, source, respond):
             return source
         return f"{heading[1]} {new_title[2]}{newline}{rest}"
 
-    scope = _cut_scope(brief)
+    scope = _cut_scope(brief, original)
     facts = call(
         "keep",
         "按本次委托找出这段改稿时不能丢的原话。按原序摘出关键动作、说话的人、起因、条件、数据和不确定的地方。"
@@ -252,8 +263,9 @@ def polish_excerpt(brief, source, respond):
     return body
 
 
-def passages(text):
-    """Keep quotations and text following a quoted fragment together."""
+def passages(text, *, split_turns=False):
+    """Only explicit cuts may separate a complete utterance from its response."""
+    pairs = dict(zip('“‘「『"', '”’」』"'))
     for line in text.splitlines():
         line = line.strip()
         if re.match(r"^#{1,6}\s", line):
@@ -261,13 +273,25 @@ def passages(text):
         start = 0
         closing = []
         for i, char in enumerate(line):
-            if closing and char == closing[-1]:
-                closing.pop()
-            elif char in '“‘「『"':
-                closing.append(dict(zip('“‘「『"', '”’」』"'))[char])
-            if not closing and char in "。？！":
-                yield line[start : i + 1].strip()
-                start = i + 1
+            if closing and char == closing[-1][0]:
+                _, opening = closing.pop()
+                if not split_turns or closing or not re.search(r'[。？！][”’」』"]*$', line[opening:i]):
+                    continue
+                lead = line[start:opening].rstrip()
+                if lead and not lead.endswith(("：", ":")) and not _LEAD.search(lead):
+                    continue
+                tail = line[i + 1:].lstrip()
+                if tail and tail[0] in "，。？！；：、,;:":
+                    continue
+                if SPEECH_TAG.match(tail):
+                    continue
+            elif char in pairs:
+                closing.append((pairs[char], i))
+                continue
+            elif closing or char not in "。？！":
+                continue
+            yield line[start : i + 1].strip()
+            start = i + 1
         if line[start:].strip():
             yield line[start:].strip()
 
@@ -278,7 +302,7 @@ def edit_notes(brief, source, respond):
     call = _send(respond)
     if re.search(r"(?m)^\s*(?:#|>|\||```)|以下网页只作资料", source):
         raise ValueError("此处只接受作者本人的纯文字口述")
-    scope = _cut_scope(brief)
+    scope = _cut_scope(brief, source)
     preserve = _keep_part(brief, "正文", r"(?:小?标题|题目)")
     q = (
         "这是作者本人的口述。按委托指定的用途、读者和作者与读者的关系来编辑。"
@@ -296,7 +320,7 @@ def edit_notes(brief, source, respond):
     specified = requested_title(brief)
     if specified:
         heading = f"# {specified}\n\n"
-    elif (re.search(r"(?:不要|不加|不用|别加|不需要)(?:写|加)?(?:标题|题目)|只要正文", brief)
+    elif (body_only(brief)
           or (scope and not re.search(r"标题|题目", brief))):
         heading = ""
     elif title and _invented_details(source, title[2]):

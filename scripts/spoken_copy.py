@@ -8,6 +8,10 @@ else:
     from original import assemble
 
 
+def body_only(brief):
+    return bool(re.search(r"(?:不要|不加|不用|别加|不需要)(?:写|加)?(?:标题|题目)(?!党|用|写成|为)|只要正文", brief))
+
+
 def requested_title(brief):
     pattern = r'(?:题目|标题)(?:就)?(?:用|为|叫|定为|写成|是|[：:])\s*[“「《"]([^”」》"\n]+)[”」》"]'
     for match in re.finditer(pattern, brief):

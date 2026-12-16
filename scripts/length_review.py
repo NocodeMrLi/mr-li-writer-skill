@@ -135,8 +135,8 @@ def _ceilings(limits):
     return ceilings
 
 
-def length_issue(brief, article):
-    """Return feedback for an explicit upper bound or a substantial shortfall."""
+def over_limit(brief, article):
+    """Return feedback only for an explicit upper bound."""
     ceilings = _ceilings(_body_limits(brief))
     if ceilings:
         ceiling = min(ceilings)
@@ -145,4 +145,9 @@ def length_issue(brief, article):
             return (f"正文约{size}字，委托最多允许{ceiling}字，需删减约{size - ceiling}字。"
                     "先删重复解释、铺垫和已经说过的结尾，再合并讲同一件事的句子。"
                     "保留关键事实、出处、适用条件和指定原话，读一遍删改后的衔接。")
-    return shortfall(brief, article)
+    return ""
+
+
+def length_issue(brief, article):
+    """Return feedback for an explicit upper bound or a substantial shortfall."""
+    return over_limit(brief, article) or shortfall(brief, article)

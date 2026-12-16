@@ -13,8 +13,12 @@ else:
 ROOT = Path(__file__).resolve().parents[1]
 SECTIONS = {"read": "试读", "revise": "作者改稿", "check": "核对", "finish": "签发", "proof": "校样", "final": "对读定稿"}
 STAGES = ("draft", *SECTIONS)
-# The shared editing guidance is part of the final pass, not another model call.
-SECTIONS = {**SECTIONS, "polish": "把话写自然", "compare": "改完和原稿对读"}
+# Additional sections are also used by the separate whole-article editor.
+SECTIONS = {
+    **SECTIONS, "polish": "把话写自然", "compare": "改完和原稿对读",
+    "retell": "整篇改稿", "repair": "顺着原稿修", "contrast": "替读者选稿", "desk": "整篇签发",
+    "reporting": "代写消息与短评",
+}
 
 
 def before(text, heading):

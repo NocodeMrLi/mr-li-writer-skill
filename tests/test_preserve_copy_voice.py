@@ -34,14 +34,52 @@ class PreserveCopyVoice(unittest.TestCase):
         original = "面已经发完了，我也已经醒了。"
         rewrite = "面醒了，我也醒了。"
         for editor in (edit_notes, polish_excerpt):
-            for brief in ("别只删套话，请重写。", "只去掉 AI 味，换个说法。"):
+            for brief in ("别只删套话，请重写。", "只去掉 AI 味，换个说法。", "只去掉最后一段的公文腔。"):
                 self.assertEqual(editor(brief, original, lambda *_: rewrite), rewrite)
+
+    def test_synonyms_for_single_sentence_cuts_never_allow_rewrites(self):
+        source = "我给他留了碗面。天冷了。"
+        for editor in (edit_notes, polish_excerpt):
+            for order, expected in (("只去掉最后一句。", "我给他留了碗面。"), ("只拿掉第一句。", "天冷了。")):
+                with self.subTest(editor=editor.__name__, order=order):
+                    self.assertEqual(editor(order, source, lambda *_: expected), expected)
+                    self.assertEqual(editor(order, source, lambda *_: "他吃面去了。"), source)
 
     def test_single_cut_rejects_a_second_loss_even_when_an_entire_prefix_matches(self):
         source = "该开门了。门口的雪，我先扫。一起为美好努力。"
         for editor in (edit_notes, polish_excerpt):
             for brief in ("只删最后一句，不要重写。", "末尾只删一句。"):
                 self.assertEqual(editor(brief, source, lambda *_: "该开门了。"), source)
+
+    def test_a_last_sentence_cut_cannot_take_the_preceding_dialogue(self):
+        opening = "摊主收了秤。"
+        for dialogue in ("她问：“下回还来吗？”", "她说：「先别走。把葱带上！」",
+                         "“下回还来吗？”她问，“下雨也来吗？”"):
+            expected = opening + dialogue
+            source = expected + "这就是烟火气。"
+            for editor in (edit_notes, polish_excerpt):
+                for reply in (expected, opening):
+                    with self.subTest(editor=editor.__name__, dialogue=dialogue, reply=reply):
+                        result = editor("只删最后一句。", source, lambda *_: reply)
+                        self.assertEqual(result, expected if reply == expected else source)
+
+    def test_quotes_stay_with_their_speaker_or_host_sentence(self):
+        for quote, rest in (("“下回还来吗？”", "她问。"), ("“下回还来吗？”", "我问她。"),
+                            ("听见“下回还来吗？”", "这句话，我笑了。")):
+            source = quote + rest + "雨停了。"
+            for editor in (edit_notes, polish_excerpt):
+                with self.subTest(editor=editor.__name__, quote=quote):
+                    self.assertEqual(editor("只删第一句。", source, lambda *_: "雨停了。"), "雨停了。")
+                    self.assertEqual(editor("只删第一句。", source, lambda *_: rest + "雨停了。"), source)
+
+    def test_a_new_speaker_starts_a_turn_and_a_keep_request_is_not_a_deletion(self):
+        first = "她问：“下回还来吗？”"
+        source = first + "我答：“来。”"
+        for editor in (edit_notes, polish_excerpt):
+            for sep in ("，", ",", "；", ";"):
+                with self.subTest(editor=editor.__name__, separator=sep):
+                    request = f"只删最后一句{sep}保留“下回还来吗？”"
+                    self.assertEqual(editor(request, source, lambda *_: first), first)
 
     def test_spoken_delete_can_still_fulfil_an_independent_title_request(self):
         source = "我把橘子剥好，他捡走了皮。此情此景，让我感慨万千。"
@@ -132,6 +170,18 @@ class PreserveCopyVoice(unittest.TestCase):
                 with self.subTest(editor=editor.__name__, reply=reply):
                     self.assertEqual(editor(brief, original, lambda *_: reply),
                                      expected if reply == expected else original)
+
+    def test_a_quoted_cut_includes_its_punctuation_but_not_a_later_keep_request(self):
+        expected = "我把勺子给他。"
+        for literal, order in (("说真的，", "只删掉“说真的，”"), ("唉；算了。", "只去掉‘唉；算了。’"),
+                               ("请重写。", "只删「请重写。」"), ("她说：“好。”", "只拿掉『她说：“好。”』")):
+            source = literal + expected
+            brief = f"{order}，保留“勺子”。"
+            for editor in (edit_notes, polish_excerpt):
+                for reply in (expected, "我递上汤勺。", literal + "我把碗给他。"):
+                    with self.subTest(editor=editor.__name__, brief=brief, reply=reply):
+                        result = editor(brief, source, lambda *_: reply)
+                        self.assertEqual(result, expected if reply == expected else source)
 
     def test_keep_voice_does_not_freeze_body_in_either_word_order(self):
         original = "关于那条路，我才懒得走呢。"
