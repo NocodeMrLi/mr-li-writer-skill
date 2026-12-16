@@ -68,6 +68,11 @@ def caption_request(task):
 def stage_text(stage, skill=None):
     if skill is None:
         skill = (ROOT / "SKILL.md").read_text(encoding="utf-8")
+        if stage != "polish":
+            ref = "references/editing-stages.md"
+            if not re.search(rf"(?<![A-Za-z0-9_./-]){re.escape(ref)}(?![A-Za-z0-9_./-])", skill):
+                raise ValueError(f"SKILL.md 未引用 {ref}")
+            skill += "\n\n" + (ROOT / ref).read_text(encoding="utf-8")
     heading = SECTIONS[stage]
     parts = skill.split(f"\n### {heading}\n")
     if len(parts) != 2:

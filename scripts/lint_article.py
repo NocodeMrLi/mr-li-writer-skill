@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 
 try:
-    from reader_text import plain_language_notes, process_leaks, prose_only, table_header, transition_signals
+    from reader_text import source_notes, plain_language_notes, process_leaks, prose_only, table_header, transition_signals
     from source_governance import (
         compile_named_source_regex,
         has_commercial_source_exposure,
@@ -16,7 +16,7 @@ try:
         source_role_names,
     )
 except ImportError:
-    from scripts.reader_text import plain_language_notes, process_leaks, prose_only, table_header, transition_signals
+    from scripts.reader_text import source_notes, plain_language_notes, process_leaks, prose_only, table_header, transition_signals
     from scripts.source_governance import (
         compile_named_source_regex,
         has_commercial_source_exposure,
@@ -200,8 +200,9 @@ def parse_args():
     )
     parser.add_argument("--title", default="", help="可选标题，用于长度检查")
     parser.add_argument("--byline", help="核对独立的“文｜姓名”署名行，传空字符串表示无署名")
+    parser.add_argument("--source-text", type=Path, help="可选的原始材料 UTF-8 文件，核对原话、范围与遗漏")
     parser.add_argument("--compare-with", action="append", default=[], type=Path,
-                        help="对照同题稿的开头和收尾，可多次指定，仅提示")
+                        help="对照其他稿件的首尾和行文安排，可多次指定，仅提示")
     parser.add_argument("--task-state", default="", help="可选任务状态 JSON，用于按来源角色拦截不可显名机构")
     parser.add_argument("--experience-evidence", type=Path, help="UTF-8 作者原话凭据，每行一条完整原句")
     parser.add_argument(
@@ -247,6 +248,24 @@ def similar_edges(current, previous):
         # A shared run or several shorter fragments merit a second look.
         if chunks(left, 14) & chunks(right, 14) or len(chunks(left, 4) & chunks(right, 4)) >= 14:
             yield name
+
+
+def recurring_outline(text):
+    """Find a repeated editorial sequence even when two drafts share no topic words."""
+    words = prose_only(text, keep_headings=True, skip_references=True)
+    words = re.sub(r'"[^"\n]*"|『[^』\n]*』', " ", words)
+    if not re.search(r"不是.{1,28}[，,]|反过来|别急|来不及|擦肩而过|卡住|翻车", words[:460]):
+        return False
+    # Only consider a checklist near the end, after several numbered sections.
+    points = list(re.finditer(r"(?m)^[ \t]*(?:[-*+][ \t]+|[☐□])", words))
+    if len(points) < 3 or points[-3].start() < len(words) * 0.55:
+        return False
+    before_list = words[:points[-3].start()]
+    labels = re.findall(
+        r"(?m)^[ \t#*]*(?:第([一二三四五六七八九十])|([一二三四五六七八九十])、|"
+        r"[一-鿿]{1,6}([一二三四五六七八九十])[，：、])", before_list
+    )
+    return len({"".join(label) for label in labels}) >= 3
 
 
 def sentence_length_cv(text):
@@ -541,12 +560,17 @@ def main():
         expected = args.byline.strip()
         if names != ([expected] if expected else []):
             errors.append("署名与本篇指定不符。核对独立的“文｜姓名”行，未要求署名时删去旧署名。")
+    check_outline = bool(args.compare_with) and recurring_outline(text)
     for previous in args.compare_with:
         try:
-            other = prose_only(previous.read_text(encoding="utf-8"))
+            previous_text = previous.read_text(encoding="utf-8")
+            other = prose_only(previous_text)
         except (OSError, UnicodeError) as exc:
             print("[错误] 无法读取对照稿 %s: %s" % (previous, exc))
             return 2
+        if check_outline and recurring_outline(previous_text):
+            warnings.append(f"本篇和 {previous} 都在开头强调困难或反转，中间逐项编号，末尾再列清单。"
+                            "这次是否也需要这样的安排？实际操作或固定栏目需要时保留。")
         edges = list(similar_edges(framing(prose), framing(other)))
         if edges:
             warnings.append("与 %s 的%s措辞相似。对照切口、判断和落点，必要事实与作者原话照留。"
@@ -579,6 +603,15 @@ def main():
             warnings.append("发现疑似模板化表达“%s” %d 次。" % (phrase, count))
 
     warnings.extend(plain_language_notes(text))
+    if args.source_text:
+        try:
+            source = args.source_text.read_text(encoding="utf-8").strip()
+            if not source or args.source_text.samefile(path):
+                raise ValueError
+        except (OSError, ValueError):
+            print("[错误] 请提供与稿件不同的非空 UTF-8 原材料。", file=sys.stderr)
+            return 2
+        warnings.extend(source_notes(source, text))
     wechat_unspecified = (args.mode == "platform-native" and not args.genre
                           and platform in {"公众号", "微信公众号", "wechat", "gzh"})
     if wechat_unspecified or args.genre in {"product-tool", "policy-industry"} or (

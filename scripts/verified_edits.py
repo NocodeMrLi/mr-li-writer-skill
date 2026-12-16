@@ -1,0 +1,213 @@
+"""Apply an editor's proposals atomically, without regenerating unchanged prose."""
+
+from collections import Counter
+import re
+
+if __package__:
+    from .newsroom import QUOTED_TEXT, has_heading_and_body, missing_article
+else:
+    from newsroom import QUOTED_TEXT, has_heading_and_body, missing_article
+
+
+_HEADING = re.compile(r"^[ \t]{0,3}(#{1,6})(?:[ \t]+|$)(.*)$", re.M)
+# Compare equivalent counting units, never transliterate the copy or its quotations.
+_COUNTING_FORMS = str.maketrans("歲時萬億個項張輛單臺筆點兩分鐘", "岁时万亿个项张辆单台笔点两分钟")
+_UNIT = r"(?:百分点|工作日|分钟|小时|公里|千克|美元|个月|万元|亿元|[%％‰年月日天周岁时分秒元人次倍万亿个件项张辆箱单台笔份趟])"
+_AMOUNT = re.compile(
+    rf"[+−-]?(?:\d+(?:[,.]\d+)*(?:[ \t]*{_UNIT})?|"
+    rf"[零〇一二两三四五六七八九十百千万亿]+(?:点[零一二三四五六七八九]+)?(?:{_UNIT}|(?<=[十百千万亿])))"
+)
+_EXTRA_QUOTED_TEXT = re.compile(r"^[ \t]*>.*$|‘[^’\n]+’|(?<![a-zA-Z])'[^'\n]+'", re.M)
+
+
+def _claims(text):
+    # 同一个 marks identity just like 同一. Keep real counts and quotes intact.
+    # The relative date in "跟前一次相比" is not a new count of events.
+    counted = text.translate(_COUNTING_FORMS)
+    counted = re.sub(r"(?<=[跟和比与])(?:前|上|后|下)一次(?=[相一比，。]|$)", "那回", counted)
+    counted = re.sub(r"同一[个张辆箱单台笔份趟]", "同一", counted)
+    values = Counter(_AMOUNT.findall(counted))
+    values.update(QUOTED_TEXT.findall(text))
+    values.update(_EXTRA_QUOTED_TEXT.findall(text))
+    return values
+
+
+def _excerpt(text):
+    return repr(text if len(text) <= 70 else text[:45] + "…" + text[-24:])
+
+
+def _line(text, offset):
+    return text.count("\n", 0, offset) + 1
+
+
+def apply_edits(article, edits, *, keep=()):
+    """Return a candidate or raise ValueError for the entire batch.
+
+    The original draft is the only baseline. Matching literal claims cannot
+    establish attribution or meaning, which still need checking against sources.
+    """
+    if not isinstance(article, str) or not article.strip() or not isinstance(edits, list):
+        raise ValueError("需要非空原稿和修改列表")
+    if not isinstance(keep, (tuple, list)) or not all(
+        isinstance(s, str) and s.strip() and s in article for s in keep
+    ):
+        raise ValueError("要保留的原话须来自原稿")
+
+    quote_spans = [match.span() for pattern in (QUOTED_TEXT, _EXTRA_QUOTED_TEXT)
+                   for match in pattern.finditer(article)]
+    spans = []
+    for index, edit in enumerate(edits, 1):
+        if not isinstance(edit, dict):
+            raise ValueError(f"第{index}处修改要有 old 和 new")
+        old, new = edit.get("old"), edit.get("new")
+        if not isinstance(old, str) or not old.strip() or not isinstance(new, str):
+            raise ValueError(f"第{index}处请提供原稿片段和替换文字，删除用空字符串")
+        # The host strips the file's terminating newline when loading a reply.
+        # Accept that single difference at EOF only; still require uniqueness.
+        if old.endswith("\n") and not new and old not in article:
+            last_line = old.removesuffix("\n").removesuffix("\r")
+            if last_line.strip() and article.endswith(last_line):
+                old = last_line
+        start = article.find(old)
+        if start < 0:
+            raise ValueError(f"第{index}处在原稿找不到 {_excerpt(old)}，请从初稿逐字复制 old")
+        last = article.rfind(old)
+        if start != last:
+            raise ValueError(f"第{index}处在原稿多次出现 {_excerpt(old)}"
+                             f"（首尾在第{_line(article, start)}、{_line(article, last)}行），请补足上下文")
+        end = start + len(old)
+        if not new.strip() and any(
+            start < right and left < end and (left < start or end < right)
+            for left, right in quote_spans
+        ):
+            raise ValueError(f"第{index}处（原稿第{_line(article, start)}行）会截断引语，请保留或整处删除")
+        # Removing the predicate through the terminator can accidentally
+        # splice the beginning of one sentence to the next.
+        if not new.strip() and re.search(r"[。！？]$", old) and not old.startswith(("\n", "\r")):
+            prefix = article[:start].rstrip(" \t")
+            if prefix and prefix[-1] not in "。！？\n”」』":
+                if not prefix.endswith(("——", "，", "；")) or not re.match(r"[ \t]*(?:\r?\n|$)", article[end:]):
+                    raise ValueError(f"第{index}处删到了句末却留下半句话，请把原句整句交回并写清主语和动作")
+                if re.search(r"^(?:但|也|还)?(?:需|限|只限)|仅限|必须|不得|不含|除外|最多|至少|预约|凭票", old):
+                    raise ValueError(f"第{index}处可能删掉适用条件，请保留限制并交回完整原句")
+        added = _claims(new) - _claims(old)
+        if added:
+            conflicts = "、".join(_excerpt(item) for item in list(added)[:4])
+            raise ValueError(f"第{index}处（原稿第{_line(article, start)}行）"
+                             f"将 {_excerpt(old)} 改成 {_excerpt(new)}，新增数字或引语 {conflicts}。"
+                             "即使别段提过也不能移入。请核对来源，原说法准确才保留，否则删去错误或多余的复述，别重复提交此改法")
+        spans.append((start, end, new, index))
+
+    parts = []
+    cursor = 0
+    previous = None
+    for start, end, replacement, index in sorted(spans):
+        if start < cursor:
+            raise ValueError(f"第{index}处和第{previous}处在原稿第{_line(article, start)}行重叠"
+                             f" {_excerpt(article[start:min(cursor, end)])}，请合并为一处")
+        gap = article[cursor:start]
+        if not replacement and re.match(r"[ \t]*(?:\r?\n|$)", article[end:]):
+            # Remove only a seam introduced by this deletion. Do not reflow
+            # untouched paragraphs, quoted speech or deliberate trailing dashes.
+            seam = re.search(r"(?<=[一-鿿0-9])(?:——|，|；)$", gap)
+            if (re.match(r"^#{1,6}\s", article[article.rfind("\n", 0, start) + 1:start])
+                    and "\n" not in article[start:end]):
+                gap = re.sub(r"(?:——|[，,：:；;、])$", "", gap)
+            elif seam and article[end - 1] == "。" and "\n" not in article[start:end]:
+                gap = gap[:seam.start()] + "。"
+            elif gap.endswith("\n") and article.startswith(("\n", "\r\n"), end):
+                gap = re.sub(r"(?:\r?\n)+$", "", gap)
+        parts.extend((gap, replacement))
+        cursor = end
+        previous = index
+    candidate = "".join([*parts, article[cursor:]])
+    headings = _HEADING.findall(candidate)
+    if ([level for level, _ in headings] != [level for level, _ in _HEADING.findall(article)]
+            or any(not title.strip() for _, title in headings)
+            or (has_heading_and_body(article.strip()) and not has_heading_and_body(candidate.strip()))
+            or missing_article("", candidate, require_body=True)):
+        raise ValueError("修改破坏了标题结构或正文")
+    for s in keep:
+        if candidate.count(s) < article.count(s):
+            raise ValueError(f"修改丢失了指定原话，原稿第{_line(article, article.index(s))}行"
+                             f"首次出现 {_excerpt(s)}，请逐处保留")
+    added = _claims(candidate) - _claims(article)
+    if added:
+        item = next(iter(added))
+        raise ValueError(f"拼接后数字或引语增加，改后第{_line(candidate, candidate.index(item))}行"
+                         f"首次出现 {_excerpt(item)}，请连同相邻文字核对")
+    return candidate
+
+
+# Ignore ordinary outline markers. Keep decimal points, grouped digits and
+# percentages together so 12 doesn't match 120, 1.2 or 12%.
+_LIST_MARK = re.compile(r"^[ \t]*(?:\d+[.)][ \t]+|\d+、|\(\d+\)[ \t]*)", re.M)
+_NUMBER = re.compile(
+    r"(?:(?<![\d.])[-−])?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)*(?:[ \t]*[%‰])?"
+)
+_QUOTATION = re.compile(r"""(?:“[^”\n]+”|「[^」\n]+」|『[^』\n]+』|"[^"\n]+"|‘[^’\n]+’|'[^'\n]+')""")
+_SPEECH = re.compile(
+    r"(?:说(?:道|过|了(?:一句)?)?|问(?:道|我)?|答(?:道)?|回答|表示|告诉我|写道|原话(?:是)?|"
+    r"提到|补充|回忆|坦言|喊(?:道)?|笑道|^)[ \t]*[,:，：]?[ \t]*"
+    rf"({_QUOTATION.pattern})",
+    re.M,
+)
+
+
+def _number_keys(text):
+    import unicodedata
+    plain = unicodedata.normalize("NFKC", text).replace("**", "")
+    for token in _NUMBER.findall(_LIST_MARK.sub("", plain)):
+        value = re.sub(r"[, \t]", "", token).replace("−", "-")
+        if value.count(".") == 1:
+            value = re.sub(r"(\.\d*?)0+(?=[%‰]?$)", r"\1", value)
+            value = re.sub(r"\.(?=[%‰]?$)", "", value)
+        yield value
+
+
+def _speech_key(text):
+    return re.sub(r"\s+", "", text).rstrip("。.")
+
+
+def _source_speech(text):
+    # Match whole utterances, including unquoted transcript turns. Substring
+    # matches can silently turn a refusal into consent by losing one character.
+    text = text.replace("**", "")
+    for match in _QUOTATION.finditer(text):
+        yield _speech_key(match.group()[1:-1])
+    for line in text.splitlines():
+        yield _speech_key(line)
+        turn = re.match(r"^[^:：]{1,32}[:：](.+)$", line)
+        if turn:
+            yield _speech_key(turn[1])
+
+
+def _speech_keys(text):
+    text = text.replace("**", "")
+    for match in _SPEECH.finditer(text):
+        # Quoting a term in running prose need not imply direct speech.
+        if match.group().lstrip().startswith(tuple("“「『\"‘'")):
+            rest = text[match.end():].split("\n", 1)[0].strip()
+            if rest and not re.match(r"^[，,。！？!?]|^.{1,8}(?:说|问|答|表示)", rest):
+                continue
+        yield _speech_key(match[1][1:-1])
+
+
+def verify_revision(source, original, result, keep=()):
+    """Check changes after whole-draft revision, including any final deletions.
+
+    This backstop cannot establish attribution, validate calculations or catch
+    unsupported content already present in the draft. Editorial review still applies.
+    """
+    if any(result.count(s) < original.count(s) for s in keep):
+        raise ValueError("核对后丢失指定原话")
+    known = set(_number_keys(original)) | set(_number_keys(source))
+    for number in _number_keys(result):
+        if number not in known:
+            raise ValueError(f"定稿出现材料和待核稿中没有的数字 {_excerpt(number)}，请核实")
+    prior = set(_speech_keys(original))
+    evidence = set(_source_speech(source))
+    for quote in _speech_keys(result):
+        if quote and quote not in prior and quote not in evidence:
+            raise ValueError(f"定稿新增的直接引语无法从原材料核实 {_excerpt(quote)}")
+    return result

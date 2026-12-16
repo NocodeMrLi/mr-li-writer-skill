@@ -1,6 +1,13 @@
 """Shared checks for editorial residue, distinct from the subject of an article."""
 import re
 
+if __package__:
+    from .human_writing import parallel_phrases, prose_findings
+    from .quantity_context import quantity_notes
+else:
+    from human_writing import parallel_phrases, prose_findings
+    from quantity_context import quantity_notes
+
 
 # Check what was done to this article. Words such as "采集" or "模型" alone
 # often describe a product, a method or a required disclosure.
@@ -92,7 +99,8 @@ def repeated_explanations(visible):
             shared = re.match(r"(?:[^。！？]+[。！？]){2}", following)
             if shared and len(shared[0]) >= 18 and row.endswith(shared[0]):
                 yield f"“{shared[0][:26]}”连续出现在上段末尾和下段开头。是有意呼应，还是改稿时多贴了一遍？"
-        if (re.match(r"^#{2,6}\s+", row) and not row.endswith(("?", "？"))
+        headline = i == 0 and row.startswith("# ") and len(rows) >= 3
+        if ((headline or re.match(r"^#{2,6}\s+", row)) and not row.endswith(("?", "？"))
                 and not following.startswith("#") and not table_header(rows, i + 1)):
             title = re.sub(r"\W+", "", row)
             first, *ending = re.split(r"([。！？!?])", following, maxsplit=1)
@@ -101,7 +109,12 @@ def repeated_explanations(visible):
             pairs = {title[j:j + 2] for j in range(len(title) - 1)}
             if 6 <= len(title) <= 60 and 0 < len(first) <= 2 * len(title) and (
                     sum(pair in first for pair in pairs) >= 0.75 * len(pairs)):
-                yield f"“{row.lstrip('# ')}”和下一句说法很接近。正文能不能直接讲新增的信息？"
+                if headline:
+                    if len(title) >= 16 and len(first) <= 1.45 * len(title):
+                        yield (f"题目“{row[2:]}”和开头几乎只换了语序。读到正文有没有多知道一点？"
+                               "如果开头在交代必要背景就留下，优先把题目写短，别为求变化添出情节。")
+                else:
+                    yield f"“{row.lstrip('# ')}”和下一句说法很接近。正文能不能直接讲新增的信息？"
         if table_header(rows, i):
             end = i + 2
             while end < len(rows) and "|" in rows[end] and not rows[end].startswith("#"):
@@ -144,13 +157,94 @@ def repeated_rhythm(visible):
             previous = clause
 
 
+def article_context_notes(visible):
+    """Review distant passages together. Signals alone never justify an edit."""
+    rows = [r.strip() for r in visible.splitlines() if r.strip()]
+    if not rows:
+        return
+    # Count distinct enumerations, not the items inside a list or measurements.
+    groups = {}
+    for row in rows:
+        if "|" in row or re.match(r"^(?:[-*+] |\d+[.、])", row):
+            continue
+        for m in re.finditer(
+            r"(?<![\d.])(?:[两二三四五六七八九]|[2-9])(?:道|条|处|个|件|段|步|组|类|问)"
+            r"(?!月|小时|星期|工作日|人[，。]|百分点|年度)[一-鿿]{0,5}", row
+        ):
+            if row.startswith("#") or len(row) < 32 or re.search(
+                r"我把|整理|分成|压成|先看|按顺序|逐[项条]|下面|分别|这篇", row
+            ):
+                groups.setdefault(m[0][:2], row[:42])
+    if len(groups) >= 3:
+        examples = " / ".join(dict.fromkeys(list(groups.values())[:3]))
+        yield f"文中几次换了分类（{examples}）。逐项看是否便于查找，还是给同一件事反复起名字。"
+
+    # Track changes in certainty across distant sentences. Equal digits alone
+    # do not establish a common denominator, so ask instead of declaring an error.
+    qualified = {}
+    warned = False
+    for sentence in re.split(r"[。！？；\n]", visible):
+        for m in re.finditer(r"(?<![\d.])\d+(?:\.\d+)?(?:[%％]|万|亿)?", sentence):
+            value = m[0]
+            before = sentence[max(0, m.start()-32):m.start()]
+            after = sentence[m.end():m.end()+18]
+            if re.search(r"估算|预计|推测|估计|大概|约为|大约|不到|可能|暂定|至多", before):
+                qualified.setdefault(value, sentence.strip()[:56])
+            elif (value in qualified and len(value) > 1 and
+                  re.search(r"确定|就是|保证|至少|每月|每年|固定|额度|上限|底线|肯定|一定", before + after)):
+                yield (f"前文“{qualified[value]}”带有限定，后文“{sentence.strip()[:56]}”"
+                       f"又提到 {value}。是同一个数吗？请核对估计、适用范围和承诺有没有混淆。")
+                warned = True
+                break
+        if warned:
+            break
+
+    # An announced reaction followed by a rebuttal is different from attributed speech.
+    intro = "\n".join(rows[:8])
+    imagined = re.search(
+        r"(?<![我他她])(?:看完|听完|看到这|读到这|说到这|你可能|你一定|很多人|有人可能)"
+        r"[^。！？\n]{0,18}(?:想|以为|觉得|问|念头|第一反应)[^。！？\n]{0,24}", intro
+    )
+    if (imagined and not re.search(r"[我他她]", imagined[0].split("，")[0])
+            and re.search(r"其实|我倒|恰恰|正好相反|误判|误区|事实[却是]", intro[imagined.end():][:85])):
+        yield f"“{imagined[0]}”有真实依据吗？如果只为了接下来的反驳，试着直接说你了解的事。"
+
+    # A checklist may be useful on its own. Compare its wording with earlier prose,
+    # not with adjacent entries, code, table separators or quoted material.
+    bullet = re.compile(r"^(?:[-*+]\s+|[☐□]|\d+[.、]\s*)")
+    def phrases(line):
+        return set(re.findall(r"(?=([一-鿿]{4}))", line))
+
+    earlier = set()
+    matches = {}
+    for line in rows:
+        if bullet.match(line):
+            common = phrases(line) & earlier
+            if common:
+                matches.setdefault(min(common, key=line.index), line[:32])
+        else:
+            matches.clear()
+            if not line.startswith("#"):
+                earlier.update(phrases(line))
+        if len(matches) >= 3:
+            yield ("清单中有几项和前文重复（" + " / ".join(matches.values()) +
+                   "）。读者需要单独拿着它办事吗？需要就保留，否则合在一处讲。")
+            break
+
+
 def plain_language_notes(text):
     """Return contextual questions, never edits. Include headings and table cells."""
     visible = prose_only(text, keep_headings=True, skip_references=True, boundary="—")
     visible = re.sub(r'"[^"\n]*"|『[^』\n]*』', " ", visible)
     visible = re.sub(r"\*\*|__", "", visible)
+    yield from article_context_notes(visible)
     yield from repeated_explanations(visible)
-    yield from repeated_rhythm(visible)
+    rhythm = list(repeated_rhythm(visible))
+    if rhythm:
+        yield from rhythm
+    else:
+        yield from parallel_phrases(visible)
+    yield from prose_findings(visible)
 
     if not re.search(r"([把被从将给在对向])\1", text):
         return
@@ -178,3 +272,51 @@ def plain_language_notes(text):
         ):
             continue
         yield f"这句开头的“{word * 2}”是有意重复，还是删接时多留了一个字？"
+
+
+def source_notes(source, article):
+    """Point the editor to changes in scope. Absence of a match is not proof."""
+    def chunks(text):
+        return set(re.findall(r"(?=([一-鿿]{3}))", text))
+
+    source = re.sub(r"\s+", "", source)
+    visible = prose_only(article, keep_headings=True, keep_inline=True, skip_references=True)
+    rows = [s.strip() for s in visible.splitlines() if s.strip()]
+    if not rows:
+        return
+    yield from quantity_notes(source, visible)
+    for token in re.finditer(r"(?<=[一-鿿])\s+([a-z]{5,})\s+(?=[一-鿿])", visible):
+        if token[1] not in source:
+            yield f"正文突然换成了“{token[1]}”。是必要的外文用语，还是一句中文没写完？"
+    for day in re.findall(r"\d{1,2}月\d{1,2}日", re.sub(r"\s+", "", rows[0])):
+        if re.search(r"(?:暂定|预计|拟于|计划|或于).{0,6}" + day, source) and not re.search(
+            r"暂定|预计|拟于|计划|或于|[?？]", rows[0]
+        ):
+            yield f"来源中的 {day} 还没定，标题有没有让人当成已经确定？"
+    if re.search(r"只(?:带|有|用|剩|需|要)|唯一|一定|全靠|全都|离不开|来不及", rows[0]):
+        yield f"题目“{rows[0][:50]}”说得很满。原文能排除其他可能吗？"
+    if len(rows) > 2:
+        last = chunks(rows[-1])
+        common = last & chunks(" ".join(rows[1:-1]))
+        if len(common) >= 5 and len(common) >= len(last) * .35:
+            yield f"结尾“{rows[-1][:42]}”和前文有好几处相同。重提时多了什么？"
+    for quote in re.findall(r'(?:说|表示|坦言|答道|问我)[：，]?\s*[“「"]([^”」"\n]{5,})[”」"]', visible):
+        if re.sub(r"\s+", "", quote).rstrip("。！？") not in source:
+            yield f"在材料里没找到整句“{quote[:48]}”。确认原话，转述请去掉引号。"
+    for row in rows:
+        if any(label in source for label in ("演示", "试验", "试点", "测试")) and re.search(
+            r"也会|都会|只会|必然|保证|肯定|一定会|每次都", row
+        ) and re.sub(r"\s+", "", row) not in source:
+            yield f"“{row[-58:]}”是在复述一次观察，还是在保证下次也一样？"
+            break
+    # Compare continuous spans outside quotations, without quadratic full-text matching.
+    narrative = prose_only(article, skip_references=True, boundary="—")
+    runs = re.finditer(r'[^\s]{64,}', re.sub(r'["『][^"』\n]+["』]', " ", narrative))
+    samples = (m[0][pos:pos + 64] for m in runs for pos in range(0, len(m[0]) - 63, 16))
+    copied = next((part for part in samples if part in source), None)
+    if copied:
+        yield f"“{copied[:28]}…”有一长段与材料相同。是作者口述、必要引文，还是把别人的报道当成自己的话了？"
+    # A last observation in first-person material can change the entire story.
+    ending = re.split(r"[。！？\n]", source.rstrip("。！？"))[-1]
+    if re.search(r"我|我们", ending) and len(chunks(ending)) >= 6 and not chunks(ending) & chunks(visible):
+        yield f"原材料最后的“{ending[:48]}”在文中还看得出来吗？看看删掉后意思有没有变。"

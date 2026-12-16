@@ -8,16 +8,96 @@ Mr.Li Writer is independently designed and maintained. The following open-source
 - Source: https://github.com/KKKKhazix/human-writing
 - License: MIT
 
-Mr.Li Writer adapted several editorial ideas at the workflow level: checking material sufficiency before drafting, establishing a speaking position, distinguishing reality from fiction, making every paragraph add information or action, drafting positively before review, and inspecting rhetorical actions rather than relying only on forbidden-word lists. These ideas were reworked into this project's adaptive editorial routing and lint rules; the original Skill and checker are not vendored here.
+Selected functions and patterns from [check_prose.py](https://github.com/KKKKhazix/human-writing/blob/main/human-writing/scripts/check_prose.py) are included in scripts/human_writing.py. The metaphor scan avoids copying the remaining input at each step. Findings are advisory. The writing and editing instructions adapt portions of forum-prose.md, revision.md, khazix-writer and Humanizer-zh. License texts follow below.
 
 ## Editing references
 
-The following projects informed the editing workflow. The wording, implementation and tests here are our own.
+The following projects informed the editing workflow.
 
 - [humanizer](https://github.com/blader/humanizer) and [Humanizer-zh](https://github.com/op7418/Humanizer-zh) informed the checks for preserving an author's voice, factual qualifications and intentional repetition.
 - [stop-slop](https://github.com/hardikpandya/stop-slop) and [stop-slop-zh](https://github.com/VincentOld/stop-slop-zh) informed the review of abstract subjects, nominalizations and unnecessary commentary.
 - [qu-ai-wei](https://github.com/LifelongLazyLearner/qu-ai-wei) informed the review of parallel passages and attribution across paragraphs.
 - [human-writing](https://github.com/KKKKhazix/human-writing) also informed the contextual review of repeated phrasing. Our checker flags similarities for review, including across sentences.
+
+## Upstream licenses for writing and editing
+
+### [khazix-writer](https://github.com/KKKKhazix/khazix-skills)
+
+```text
+MIT License
+
+Copyright (c) 2026 数字生命卡兹克
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+### [human-writing](https://github.com/KKKKhazix/human-writing)
+
+```text
+MIT License
+
+Copyright (c) 2026 Human Writing Skill contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+### [Humanizer-zh](https://github.com/op7418/Humanizer-zh)
+
+```text
+MIT License
+
+Copyright (c) 2026 歸藏
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
 
 ## gzh-design-skill
 

@@ -17,6 +17,45 @@ from unittest import mock
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
+def linked_skill(root=ROOT):
+    entry = (root / "SKILL.md").read_text(encoding="utf-8")
+    parts = [entry]
+    for ref in ("references/editing-stages.md", "references/platform-workflow.md"):
+        if not re.search(rf"(?<![A-Za-z0-9_./-]){re.escape(ref)}(?![A-Za-z0-9_./-])", entry):
+            raise AssertionError(f"SKILL.md 未引用 {ref}")
+        parts.append((root / ref).read_text(encoding="utf-8"))
+    return "\n\n".join(parts)
+
+
+class SkillRoutingTests(unittest.TestCase):
+    def test_each_stage_is_reachable_and_explicit_skill_is_self_contained(self):
+        from scripts.newsroom import SECTIONS, stage_text
+
+        skill = linked_skill()
+        for stage in SECTIONS:
+            self.assertEqual(stage_text(stage), stage_text(stage, skill))
+        override = "\n### 对读定稿\n定稿指引\n### 把话写自然\n作者指引"
+        self.assertEqual(stage_text("final", override), "定稿指引\n\n作者指引")
+        with self.assertRaises(ValueError):
+            stage_text("final", "\n### 对读定稿\n定稿指引")
+
+    def test_unlinked_files_cannot_satisfy_skill_contract(self):
+        from scripts import newsroom
+
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            (root / "references").mkdir()
+            routes = ["references/editing-stages.md", "references/platform-workflow.md"]
+            for route in routes:
+                (root / route).write_text("\n### 试读\n示例", encoding="utf-8")
+            for only in routes:
+                (root / "SKILL.md").write_text(only, encoding="utf-8")
+                with self.assertRaises(AssertionError):
+                    linked_skill(root)
+            with mock.patch.object(newsroom, "ROOT", root), self.assertRaises(ValueError):
+                newsroom.stage_text("read")
+
+
 def load_module(name, path):
     spec = importlib.util.spec_from_file_location(name, ROOT / path)
     module = importlib.util.module_from_spec(spec)
@@ -912,7 +951,7 @@ class DeliveryProtocolTests(unittest.TestCase):
             self.assertIn("不能只解析用户提供的链接", result.stdout)
 
     def test_documents_require_intake_check_before_fetching_or_task_list(self):
-        skill = (ROOT / "SKILL.md").read_text(encoding="utf-8")
+        skill = linked_skill()
         agent = (ROOT / "agents/openai.yaml").read_text(encoding="utf-8")
         for text in (skill, agent):
             self.assertIn("validate_task_intake.py", text)
@@ -922,7 +961,7 @@ class DeliveryProtocolTests(unittest.TestCase):
         self.assertIn("before fetching source links", agent)
 
     def test_documents_require_seed_source_expansion_protocol(self):
-        skill = (ROOT / "SKILL.md").read_text(encoding="utf-8")
+        skill = linked_skill()
         research = (ROOT / "references/research-protocol.md").read_text(encoding="utf-8")
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
         agent = (ROOT / "agents/openai.yaml").read_text(encoding="utf-8")
@@ -1247,7 +1286,7 @@ class DeliveryProtocolTests(unittest.TestCase):
         self.assertIn("跳过", text)
 
     def test_skill_requires_native_file_attachments(self):
-        text = (ROOT / "SKILL.md").read_text(encoding="utf-8")
+        text = linked_skill()
         self.assertIn("原生附件", text)
         self.assertNotIn("`[用途名](绝对路径) — 一句话用途`", text)
 
@@ -1384,7 +1423,7 @@ class DeliveryProtocolTests(unittest.TestCase):
                     self.assertIn(expected_error, rejected.stdout)
 
     def test_delivery_rules_forbid_path_only_fallback_even_when_host_is_blocked(self):
-        skill = (ROOT / "SKILL.md").read_text(encoding="utf-8")
+        skill = linked_skill()
         protocol = (ROOT / "references/delivery-protocol.md").read_text(encoding="utf-8")
         self.assertNotIn("可以给出纯文本路径帮助找回文件", skill)
         self.assertNotIn("可以纯文本列出真实绝对路径", protocol)
@@ -1394,7 +1433,7 @@ class DeliveryProtocolTests(unittest.TestCase):
             self.assertIn("附件回执", text)
 
     def test_clickable_delivery_is_a_hard_completion_gate_in_every_agent_entrypoint(self):
-        skill = (ROOT / "SKILL.md").read_text(encoding="utf-8")
+        skill = linked_skill()
         protocol = (ROOT / "references/delivery-protocol.md").read_text(encoding="utf-8")
         agent = " ".join((ROOT / "agents/openai.yaml").read_text(encoding="utf-8").lower().split())
 
@@ -1608,7 +1647,7 @@ class DeliveryProtocolTests(unittest.TestCase):
         self.assertIn("is not confirmation", text)
 
     def test_documents_forbid_platform_confirmation_from_incidental_mentions(self):
-        skill = (ROOT / "SKILL.md").read_text(encoding="utf-8")
+        skill = linked_skill()
         platform = (ROOT / "references/platform-native-protocol.md").read_text(encoding="utf-8")
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
         for text in (skill, platform, readme):
@@ -1618,7 +1657,7 @@ class DeliveryProtocolTests(unittest.TestCase):
             self.assertIn("平台未知", text)
 
     def test_resume_requests_must_recheck_required_confirmations(self):
-        skill = (ROOT / "SKILL.md").read_text(encoding="utf-8")
+        skill = linked_skill()
         platform_protocol = (ROOT / "references/platform-native-protocol.md").read_text(encoding="utf-8")
         for text in (skill, platform_protocol):
             self.assertIn("恢复任务防误判", text)
@@ -1627,7 +1666,7 @@ class DeliveryProtocolTests(unittest.TestCase):
             self.assertIn("发布平台、内容目标、创作方向、平台交付样式", text)
 
     def test_platform_delivery_style_confirmation_has_no_interpretation_gap(self):
-        skill = (ROOT / "SKILL.md").read_text(encoding="utf-8")
+        skill = linked_skill()
         platform_protocol = (ROOT / "references/platform-native-protocol.md").read_text(encoding="utf-8")
         agent = (ROOT / "agents/openai.yaml").read_text(encoding="utf-8")
         for text in (skill, platform_protocol):
@@ -1647,7 +1686,7 @@ class DeliveryProtocolTests(unittest.TestCase):
             self.assertIn(phrase, agent)
 
     def test_required_and_conditional_questions_are_hard_gates(self):
-        skill = (ROOT / "SKILL.md").read_text(encoding="utf-8")
+        skill = linked_skill()
         platform_protocol = (ROOT / "references/platform-native-protocol.md").read_text(encoding="utf-8")
         agent = (ROOT / "agents/openai.yaml").read_text(encoding="utf-8")
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
@@ -1812,7 +1851,7 @@ class DeliveryProtocolTests(unittest.TestCase):
             self.assertIn('data-mr-li-writer-theme="red-white"', clean)
 
     def test_skill_requires_multiple_direction_options_with_ranking(self):
-        skill = (ROOT / "SKILL.md").read_text(encoding="utf-8")
+        skill = linked_skill()
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
         for text in (skill, readme):
             self.assertIn("3-5", text)
@@ -1822,7 +1861,7 @@ class DeliveryProtocolTests(unittest.TestCase):
         self.assertIn("交付样式未确认前，任务列表不得出现", skill)
 
     def test_three_layer_confirmation_policy_is_documented(self):
-        skill = (ROOT / "SKILL.md").read_text(encoding="utf-8")
+        skill = linked_skill()
         platform = (ROOT / "references/platform-native-protocol.md").read_text(encoding="utf-8")
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
         agent = (ROOT / "agents/openai.yaml").read_text(encoding="utf-8")
@@ -1857,7 +1896,7 @@ class DeliveryProtocolTests(unittest.TestCase):
         self.assertIn("default about tone", agent)
 
     def test_every_platform_has_delivery_style_confirmation(self):
-        skill = (ROOT / "SKILL.md").read_text(encoding="utf-8")
+        skill = linked_skill()
         platform = (ROOT / "references/platform-native-protocol.md").read_text(encoding="utf-8")
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
         delivery = (ROOT / "references/delivery-protocol.md").read_text(encoding="utf-8")
@@ -1942,7 +1981,7 @@ class DeliveryProtocolTests(unittest.TestCase):
         self.assertIn("speaking position", text)
 
     def test_zhihu_and_xiaohongshu_require_layout_confirmation(self):
-        skill = (ROOT / "SKILL.md").read_text(encoding="utf-8")
+        skill = linked_skill()
         platform = (ROOT / "references/platform-native-protocol.md").read_text(encoding="utf-8")
         agent = (ROOT / "agents/openai.yaml").read_text(encoding="utf-8")
         for text in (skill, platform):
@@ -1951,7 +1990,7 @@ class DeliveryProtocolTests(unittest.TestCase):
         self.assertIn("ask whether HTML layout preview is needed", agent)
 
     def test_platform_protocol_defines_minimum_necessary_confirmation_matrix(self):
-        skill = (ROOT / "SKILL.md").read_text(encoding="utf-8")
+        skill = linked_skill()
         platform = (ROOT / "references/platform-native-protocol.md").read_text(encoding="utf-8")
         for phrase in (
             "最低必要询问",
@@ -2553,7 +2592,7 @@ class ArticleLintTests(unittest.TestCase):
 
 class EditorialInnovationProtocolTests(unittest.TestCase):
     def test_skill_routes_editorial_value_before_innovation(self):
-        text = (ROOT / "SKILL.md").read_text(encoding="utf-8")
+        text = linked_skill()
         self.assertIn("editorial-routing-protocol.md", text)
         self.assertIn("最低必要创新", text)
         self.assertIn("读者任务", text)
@@ -3173,7 +3212,7 @@ class GzhThemeRegressionTests(unittest.TestCase):
                 self.assertTrue(any("前端标签" in error for error in errors), errors)
 
     def test_skill_documents_frontend_badge_and_title_linebreak_guards(self):
-        skill = (ROOT / "SKILL.md").read_text(encoding="utf-8")
+        skill = linked_skill()
         protocol = (ROOT / "references/delivery-protocol.md").read_text(encoding="utf-8")
         for text in (skill, protocol):
             self.assertIn("前端标签白名单", text)
