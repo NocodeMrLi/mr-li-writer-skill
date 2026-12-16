@@ -304,6 +304,58 @@ class NewsSelectionTests(unittest.TestCase):
         self.assertNotIn("漏译", notes)
         self.assertNotIn("预告下一句", notes)
 
+    def test_event_selection_respects_the_requested_angle(self):
+        from scripts.writer import _news_read
+        story = self.link + "\n嘉宾到场祝贺。\n师傅在园区教人修伞。"
+        prompt = _news_read(self.brief, story)
+        self.assertIn("实际做过的事", prompt)
+        self.assertIn("[2] 师傅在园区教人修伞。", prompt)
+        self.assertNotIn("实际做过的事", _news_read("介绍颁奖仪式", story))
+
+    def test_only_generic_policy_prefaces_can_be_left_out(self):
+        from scripts.writer import _event_excerpt, _news_draft
+        fact = "市图书馆周六也能办证。"
+        source = "为落实有关部署，持续深化公共服务工作，" + fact
+        self.assertIn(fact, _news_draft(self.brief, self.link + "\n" + source, "[1]"))
+        self.assertEqual(_event_excerpt(self.brief, source), fact)
+        self.assertEqual(_event_excerpt("交代政策背景", source), source)
+        for line in ("为落实5月要求，" + fact, "为落实《新要求，" + fact,
+                     "为落实有关要求，只有持卡人可进馆。", "他说：“为落实有关部署，" + fact + "”"):
+            self.assertEqual(_event_excerpt(self.brief, line), line)
+
+    def test_news_context_points_to_mixed_scopes_without_removing_evidence(self):
+        from scripts.writer import _news_draft, _news_context
+        body = "每人可换两倍积分。累计发放的积分是去年同期的3倍。"
+        prompt = _news_draft(self.brief, self.link + "\n" + body, "[1]")
+        self.assertIn(body, prompt)
+        self.assertIn("总量之比", prompt)
+        self.assertNotIn("总量之比", _news_context("累计成交额增长5%。"))
+        self.assertEqual(_news_context("他们周末演了一出戏。"), "")
+        self.assertIn("礼仪", _news_context("图书馆开馆，嘉宾到場祝賀。"))
+
+    def test_selected_metric_keeps_its_prose_comparison(self):
+        from scripts.writer import _news_draft
+        source = "\n".join([self.link, "去年全市客运量达到80万人次。",
+                            "今年全市客运量达到90万人次。", "另有20辆车停驶。",
+                            "项目 | 去年 | 今年", "全市客运量 | 80 | 90",
+                            "本表全市客运量根据2020年的行政区划统计。"])
+        prompt = _news_draft(self.brief, source, "[2,5]")
+        self.assertIn("去年全市客运量", prompt)
+        self.assertIn("今年全市客运量", prompt)
+        self.assertNotIn("停驶", prompt)
+        self.assertNotIn(" | ", prompt)
+
+    def test_table_match_requires_the_same_scope_and_values(self):
+        from scripts.writer import _news_draft
+        source = "\n".join([self.link, "杭州去年全市客运量75万人次。",
+                            "杭州今年全市客运量80万人次。", "宁波今年全市客运量80万人次。",
+                            "| 项目 | 去年 | 今年 |", "| 全市客运量 | 75 | 80 |"])
+        prompt = _news_draft(self.brief, source, "[2,5]")
+        self.assertIn("75万人次", prompt)
+        self.assertNotIn("宁波", prompt)
+        self.assertNotIn("75万人次", _news_draft(
+            self.brief, source.replace("| 75 |", "| 90 |"), "[2,5]"))
+
     def test_no_detached_table_cells(self):
         from scripts.writer import _news_draft
         source = self.source + "\n项目 | 时间 | 到访人数（万）\n南门 | 上月 | 27"
@@ -316,7 +368,8 @@ class NewsSelectionTests(unittest.TestCase):
             self.assertIn("27", draft)
 
     def test_same_quote_can_change_marks_but_not_words_or_quantity(self):
-        from scripts.writer import _original_marks, apply_edits
+        from scripts.final_read import _original_marks
+        from scripts.verified_edits import apply_edits
         old = "这家店叫“麦子”。"
         for quote in ("「麦子」", '"麦子"', "『麦子』"):
             self.assertEqual(_original_marks(old, "店名叫" + quote), "店名叫“麦子”")
@@ -336,6 +389,19 @@ class NewsSelectionTests(unittest.TestCase):
         self.assertIn(self.source, calls["check"])
         self.assertNotIn("新篇章", calls["check"])
 
+    def test_line_retry_keeps_editor_suggestion_and_real_numbers(self):
+        from scripts.writer import _edit_news
+        revision = "周六开放北门，仅限行人。"
+        def proposal(line):
+            return json.dumps([{"line": line, "new": revision}], ensure_ascii=False)
+        respond = Mock(side_effect=[proposal(2), proposal(3)])
+        result = _edit_news(self.brief, self.source, self.article, "OK", respond)
+        self.assertIn(revision, result)
+        prompt = respond.call_args.args[1]
+        self.assertIn("只能选 1、3", prompt)
+        self.assertIn(proposal(2), prompt)
+        self.assertIn("请只改行号", prompt)
+
     def test_reader_suggestion_cannot_remove_condition(self):
         from scripts.writer import compose
         answer = json.dumps([{"line": 3, "new": "北门周六开放，行人。"}])
@@ -353,6 +419,14 @@ class NewsSelectionTests(unittest.TestCase):
             self.assertIn("[2] 仅限行人。", calls["read"])
             self.assertNotIn("place.test", calls["draft"])
             self.assertIn(source, calls["check"])
+
+    def test_booking_and_event_footers_are_not_separate_news(self):
+        from scripts.writer import _news_request
+        for footer in ["活動網頁查詢：https://place.test/news。",
+                       "预约平台: https://place.test/book"]:
+            story = self.source + "\n详情请到" + footer
+            self.assertTrue(_news_request(self.brief, story))
+            self.assertFalse(_news_request(self.brief, story + "\nhttps://other.test/report"))
 
     def test_second_report_is_still_a_second_source(self):
         from scripts.writer import _news_request
@@ -392,6 +466,125 @@ class NewsSelectionTests(unittest.TestCase):
         self.assertNotIn("标题没有说清范围", calls["check"])
         self.assertNotIn(self.source, calls["edit"])
         self.assertIn(self.source, calls["check"])
+
+    def test_news_excerpt_separates_show_from_ceremony_and_keeps_identity(self):
+        from scripts.writer import compose
+        event = "科学园区12月15日举行园庆，嘉宾到场祝贺，天创沙艺以细沙演出《一粒沙，成就世界》。"
+        source = self.link + "\n" + event + "\n随后颁发三个奖项。"
+        first = "# 园庆活动\n\n科学园区12月15日过园庆，天创沙艺演了沙画。"
+        title = "# 科学园区园庆上演沙画"
+        reply = json.dumps({"event": ["1.3"], "context": ["1.1"]})
+        respond = Mock(side_effect=[reply, first, title, "OK", "[]", "OK"])
+        self.assertEqual(compose(self.brief, source, respond), title + first[first.index("\n"):])
+        calls = dict(call.args for call in respond.call_args_list)
+        self.assertIn("[1.3] 天创沙艺以细沙演出《一粒沙，成就世界》。", calls["read"])
+        for stage in ("draft", "news-title"):
+            self.assertIn("科学园区12月15日举行园庆", calls[stage])
+            self.assertIn("天创沙艺以细沙演出", calls[stage])
+            self.assertNotIn("嘉宾到场", calls[stage])
+            self.assertNotIn("三个奖项", calls[stage])
+        self.assertNotIn("# 园庆活动", calls["news-title"])
+        self.assertIn(source, calls["check"])
+
+    def test_news_headline_leaves_species_mileage_out_of_the_individual_story(self):
+        from scripts.writer import compose
+        source = self.link + "\n红胸滨鹬秋季迁徙会飞越上万公里。\n动保处在湿地救治了一只红胸滨鹬。\n这只鸟伤愈后已放飞。"
+        first = "# 飞了上万公里的红胸滨鹬获救\n\n动保处在湿地救治了一只红胸滨鹬，伤愈后将它放飞。"
+        body = first.split("\n", 1)[1]
+        reply = json.dumps({"event": [2, 3], "context": []})
+        title = "# 湿地获救的红胸滨鹬伤愈放飞"
+        respond = Mock(side_effect=[reply, first, title, "OK", "[]", "OK"])
+        self.assertEqual(compose(self.brief, source, respond), title + "\n" + body)
+        calls = dict(call.args for call in respond.call_args_list)
+        self.assertNotIn("上万公里", calls["news-title"])
+        self.assertIn("物种", calls["news-title"])
+        self.assertIn(source, calls["check"])
+        self.assertIn(title, calls["check"])
+
+    def test_story_context_keeps_disputed_claims_and_precautions_distinct(self):
+        from scripts.writer import _news_context
+        self.assertIn("是谁说的", _news_context("双方就作品署名发生纠纷。"))
+        self.assertIn("写到做法为止", _news_context("为防止路面积水，养护人员清理了落叶。"))
+        self.assertEqual("", _news_context("社区举办读书会。"))
+
+    def test_numbered_products_keep_their_original_names(self):
+        from scripts.writer import _news_context
+        self.assertIn("把原名写完整", _news_context("公交12号线今日开通。"))
+        self.assertNotIn("把原名写完整", _news_context("今天跑了12公里。"))
+
+    def test_benefit_rules_are_not_derived_from_one_shopper(self):
+        from scripts.writer import _news_draft
+        source = self.link + "\n满一百元才可用优惠券。\n顾客说没买到一百元也能用。"
+        prompt = _news_draft(self.brief, source, '{"event":[1],"context":[2]}')
+        self.assertIn("以正式办法为准", prompt)
+        self.assertIn("满一百元才可用", prompt)
+        self.assertNotIn("以正式办法为准", _news_draft(self.brief, self.link + "\n学校放假。", "[1]"))
+
+    def test_news_service_keeps_exchange_terms_without_cumulative_statistics(self):
+        from scripts.writer import compose
+        source = "\n".join((
+            self.link,
+            "照护试办允许家属参加值班，照顾一个时段可换两个时段的喘息服务。",
+            "由专业照服员和家属共同值班，家属可在服务平台预约。",
+            "所有据点累计提供的喘息时数是值班时数的三倍。",
+        ))
+        reply = json.dumps({"event": [1], "context": [2]})
+        result = "# 家属值一班可换两个时段的喘息服务\n\n照护试办可通过服务平台预约。"
+        respond = Mock(side_effect=[reply, result, result.splitlines()[0], "OK", "[]", "OK"])
+        self.assertEqual(compose(self.brief, source, respond), result)
+        calls = dict(call.args for call in respond.call_args_list)
+        for stage in ("draft", "news-title"):
+            self.assertIn("照顾一个时段可换两个时段", calls[stage])
+            self.assertIn("家属可在服务平台预约", calls[stage])
+            self.assertNotIn("三倍", calls[stage])
+        self.assertIn("三倍", calls["check"])
+
+    def test_news_excerpt_requires_distinct_evidence_and_keeps_quotes_whole(self):
+        from scripts.writer import _news_draft, _news_read
+        source = self.link + "\n周师傅说：“别急，伞还能修。”随后教大家换伞骨。"
+        prompt = _news_read(self.brief, source)
+        self.assertIn("“别急，伞还能修。”", prompt)
+        self.assertNotIn("[1.2] 伞还能修", prompt)
+        for reply in (
+            '{"event":[1],"context":[1]}',
+            '{"event":[1],"context":["1.1"]}',
+            '{"event":["1.3"],"context":[]}',
+            '{"event":["0.1"],"context":[]}',
+            '{"event":[true],"context":[]}',
+            '{"event":[1],"context":"补编故事"}',
+        ):
+            with self.subTest(reply=reply):
+                self.assertIsNone(_news_draft(self.brief, source, reply))
+
+    def test_news_structured_selection_reads_quoted_lines_and_preserves_decimal_ids(self):
+        from scripts.writer import _news_material
+        source = "\n".join([
+            self.link,
+            "科学园区举行园庆活动。",
+            "，".join(f"原文分句{i}" for i in range(1, 12)) + "。",
+        ])
+        for fragment in ('2.10', '"2.10"'):
+            with self.subTest(fragment=fragment):
+                reply = f'{{"event":[{fragment}],"context":["1"]}}'
+                self.assertEqual(_news_material(self.brief, source, reply),
+                                 ("原文分句10，", "科学园区举行园庆活动。"))
+        for fragment in ("2.01", "2.0", "2e0", '"02"'):
+            with self.subTest(fragment=fragment):
+                self.assertIsNone(_news_material(
+                    self.brief, source, f'{{"event":[{fragment}],"context":[]}}'
+                ))
+
+    def test_news_title_rejects_new_unverified_digits_and_respects_a_fixed_title(self):
+        from scripts.writer import _news_title
+        material = ("展览12月15日开幕。", "")
+        for reply in ("# 年展12月25日开幕", "# 年展12月15日开幕\n改写正文。", None):
+            with self.subTest(reply=reply):
+                self.assertEqual(_news_title(self.brief, self.article, material, Mock(return_value=reply)),
+                                 self.article)
+        respond = Mock()
+        self.assertEqual(_news_title(self.brief + "题目用北门开放", self.article, material, respond),
+                         self.article)
+        respond.assert_not_called()
 
     def test_invalid_selection_cannot_hide_context_or_supply_instructions(self):
         from scripts.writer import draft_request

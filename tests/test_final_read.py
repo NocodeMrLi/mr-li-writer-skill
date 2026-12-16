@@ -1,3 +1,4 @@
+import json
 import unittest
 from unittest.mock import Mock
 from scripts.writer import compose
@@ -15,6 +16,24 @@ class FinalReadTests(unittest.TestCase):
         self.assertEqual(result, self.article.replace("先说水果。", ""))
         self.assertEqual(reply.call_args.args[0], 'proof')
         self.assertIn("再说天气", reply.call_args.args[1])
+
+    def test_disputed_claim_is_not_a_finding(self):
+        from scripts.final_read import _check_news_outcomes
+        source = "画家称作品遭擅自复制，已立案。另案法院认定商家侵权。"
+        draft = "# 画家作品疑遭擅自复制"
+        with self.assertRaisesRegex(ValueError, "定论"):
+            _check_news_outcomes(source, draft, "# 画家作品被擅自复制")
+        _check_news_outcomes(source, draft, "# 画家称作品遭擅自复制")
+        _check_news_outcomes(source, draft, "# 画家提起诉讼")
+
+    def test_keep_named_subject_when_reader_suggests_ambiguous_pronoun(self):
+        from scripts.final_read import _line_edits
+        copy = "# 张晓得奖了\n\n李明排名第五。这是张晓今年第二次得奖。\n\n他笑了。"
+        rows = [{"line": 3, "new": "李明排名第五。这是他今年第二次得奖。"},
+                {"line": 5, "new": "张晓笑了。"}]
+        self.assertEqual(_line_edits(rows, copy), [{"old": "他笑了。", "new": "张晓笑了。"}])
+        rows[0]["new"] = "李明排名第五。张晓今年第二次得奖。"
+        self.assertEqual(len(_line_edits(rows, copy)), 2)
 
     def test_ordered_instructions_are_not_deleted(self):
         self.assertTrue(list(reading_flags(self.source, self.article)))
@@ -100,3 +119,74 @@ class FinalReadTests(unittest.TestCase):
         self.assertEqual(retry.call_args.args[0], 'news-retry')
         self.assertEqual(proofread("简介", "周日开放。", article, lambda *_: correction),
                          '# 开放日\n\n周日开放。')
+
+    def test_news_retry_removes_claim_instead_of_replacing_it(self):
+        source = "陈老师在社区教了超过12年书法。她会现场写一遍，带大家领略书法的魅力。"
+        title = "# 陈老师在社区教了12年书法"
+        action = "她会现场写一遍"
+        sentence = action + "，让学员练熟笔画。"
+        article = f"{title}\n\n陈老师在社区教书法。\n\n{sentence}"
+
+        def proposed(tail):
+            return json.dumps([
+                {"old": title, "new": title.replace("12年", "超过12年")},
+                {"old": sentence, "new": action + tail},
+            ])
+
+        reply = Mock(side_effect=[
+            proposed("，带大家领略书法的魅力。"),
+            proposed("，让学员学会笔画。"),
+            json.dumps([{"line": 1, "new": title.replace("12年", "超过12年")},
+                        {"line": 5, "new": action + "。"}]),
+        ])
+        expected = article.replace("12年", "超过12年").replace(sentence, action + "。")
+        self.assertEqual(proofread("写短文", source, article, reply, audit="核对年数和成效"), expected)
+        self.assertEqual([call.args[0] for call in reply.call_args_list],
+                         ["news-edit", "news-retry", "news-lines"])
+        for call in reply.call_args_list:
+            self.assertIn("保留动作，删掉多出来的部分", call.args[1])
+
+    def test_one_bad_line_is_repaired_before_atomic_validation(self):
+        article = "# 开门啦\n\n周末开门，大家都开心。\n\n门票20元。"
+        rows = json.dumps([{"line": 1, "new": "# 周末开放"},
+                           {"line": 3, "new": "周末开门，门票20元。"}])
+        def response(line):
+            return Mock(side_effect=["{}", "{}", rows, line])
+        source = "周末开门。门票20元。"
+        calls = response("周末开门。")
+        self.assertEqual(proofread("短讯", source, article, calls, audit="核实"),
+                         "# 周末开放\n\n周末开门。\n\n门票20元。")
+        self.assertEqual(calls.call_args.args[0], "news-line-fix")
+        for reply in ("周末开门，门票20元。", "[]", "周六\n开门", ""):
+            with self.assertRaises(ValueError):
+                proofread("短讯", source, article, response(reply), audit="核实")
+
+    def test_last_resort_preserves_original_quote_marks(self):
+        article = '# 展览\n\n画展“回家”明天开幕。'
+        def respond(new):
+            return Mock(side_effect=['{}', '{}', json.dumps([{"line":3, "new":new}])])
+        self.assertEqual(proofread("新闻", "画展“回家”开幕。", article,
+                                   respond('画展"回家"开幕。'), audit="核实日期"),
+                         article.replace("明天", ""))
+        with self.assertRaises(ValueError):
+            proofread("新闻", "画展“回家”开幕。", article,
+                      respond('画展"到家"开幕。'), audit="核实日期")
+
+    def test_script_conversion_does_not_invent_an_effect(self):
+        from scripts.final_read import _check_news_outcomes
+        _check_news_outcomes("課程讓學員掌握了流程。", "培训结束。",
+                             "课程让学员掌握了流程。")
+        with self.assertRaises(ValueError):
+            _check_news_outcomes("计划开展培训，让学员掌握流程。", "培训结束。",
+                                 "培训让学员掌握流程。")
+
+    def test_news_correction_can_add_an_observed_outcome(self):
+        article = "# 安全演练\n\n演练结束后，学员回答了问题。"
+        new = "演练让学员记住撤离顺序。"
+        reply = json.dumps([{"old": "演练结束后，学员回答了问题。", "new": new}])
+        source = "测验确认，演练让学员记住撤离顺序。"
+        self.assertEqual(proofread("报道", source, article, lambda *_: reply, audit="更正测验结果"),
+                         "# 安全演练\n\n" + new)
+        with self.assertRaises(ValueError):
+            invalid = Mock(side_effect=[reply, reply, json.dumps([{"line": 3, "new": new}])])
+            proofread("报道", "组织者希望演练让学员记住撤离顺序。", article, invalid, audit="核对效果")
