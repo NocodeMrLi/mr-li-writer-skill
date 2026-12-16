@@ -65,7 +65,8 @@ class ReleaseEvidenceTests(unittest.TestCase):
     def test_scope_and_limited_evidence(self):
         from scripts.editorial_focus import release_context
         source = "新版插件支持离线导出。"
-        self.assertIn("不凭记忆补竞品", draft_request("只根据原文写", source))
+        self.assertIn("只写这组原文能证实的事", draft_request("只根据原文写", source))
+        self.assertIn("不凭记忆补竞品", release_context("写篇新闻", source))
         for brief in ("只改标点", "整理口述", "逐字保留", "润色"):
             self.assertFalse(release_context(brief, source))
         self.assertFalse(release_context("写新闻", "农产品价格指数发布。"))
