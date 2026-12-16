@@ -162,7 +162,7 @@ def apply_edits(article, edits, *, keep=()):
 # percentages together so 12 doesn't match 120, 1.2 or 12%.
 _LIST_MARK = re.compile(r"^[ \t]*(?:\d+[.)][ \t]+|\d+、(?!\d)|\(\d+\)[ \t]*)", re.M)
 _NUMBER = re.compile(
-    r"(?:(?<![\d.])[-−])?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)*(?:[ \t]*[%‰])?"
+    r"(?:(?<![\d.])[-−])?(?:\d{1,3}(?:,\d{3})+(?!\d)|\d+)(?:\.\d+)*(?:[ \t]*[%‰])?"
 )
 _QUOTATION = re.compile(r"""(?:“[^”]+”|「[^」]+」|『[^』]+』|"[^"\n]+"|‘[^’]+’|'[^'\n]+')""")
 _SPEAKER = r"(?:说(?:道|过|了(?:一句)?)?|问(?:道|我)?|答(?:道)?|回答|表示|告诉我|写道|原话(?:是)?|提到|补充|回忆|坦言|喊(?:道)?|笑道)"
@@ -182,6 +182,124 @@ def _number_keys(text):
             value = re.sub(r"(\.\d*?)0+(?=[%‰]?$)", r"\1", value)
             value = re.sub(r"\.(?=[%‰]?$)", "", value)
         yield value
+
+
+# Verify a whole clock expression in place. Never add the converted hours
+# to the set of numbers allowed in unrelated quantities or quotations.
+_CLOCK_DIGITS = "零一二三四五六七八九十两"
+_CLOCK_VALUES = {c: n for n, c in enumerate(_CLOCK_DIGITS[:11])}
+_CLOCK_VALUES.update({"两": 2, "二十": 20})
+_CLOCK_VALUES.update({prefix + _CLOCK_DIGITS[n]: base + n
+                      for prefix, base, limit in (("十", 10, 9), ("二十", 20, 3))
+                      for n in range(1, limit + 1)})
+_HOUR = rf"(?:(上午|早上|下午|晚上)[ \t]*)?([01]?\d|2[0-3]|[{_CLOCK_DIGITS}]{{1,3}})"
+_CLOCK = re.compile(
+    rf"(?<![\d.+−负{_CLOCK_DIGITS}-])(?<!\d[:：]){_HOUR}"
+    rf"(?:(?:[ \t]*(?:点|[:：]00))?[ \t]*(?:到|至|[-—])[ \t]*{_HOUR})?"
+    rf"[ \t]*(?:点|[:：]00)(?![ \t]*(?:[\d.:：半分刻{_CLOCK_DIGITS}]|积分|券|数|经验|奖励))"
+)
+
+
+def _clock_value(match):
+    period, start, second, end = match.groups()
+    # Never retry the numeric part of an expression without its period.
+    if not period and match.string[:match.start()].rstrip().endswith(("早上", "上午", "下午", "晚上")):
+        return None
+
+    def hour(label, token):
+        value = int(token) if token.isdecimal() else _CLOCK_VALUES.get(token)
+        if not label:
+            return value
+        if value is None or not 1 <= value <= 11:
+            return None
+        return value + (12 if label in ("下午", "晚上") else 0)
+
+    left = hour(period, start)
+    if left is None:
+        return None
+    if not end:
+        # A bare “八点” might refer to points rather than a time.
+        return left if period or match[0].endswith("00") else None
+    right = hour(second or period, end)
+    return (left, right) if right is not None and left < right else None
+
+
+def _clock_view(text, evidence):
+    if "点" not in text and ":00" not in text and "：00" not in text:
+        return text
+    times = {_clock_value(m) for m in _CLOCK.finditer(_URL.sub(" ", evidence))}
+    times.discard(None)
+    if not times:
+        return text
+    return _CLOCK.sub(lambda m: "时刻" if _clock_value(m) in times else m[0], text)
+
+
+_ISO_DAY = re.compile(r"(?<![a-zA-Z0-9_-])\d{4}-\d\d-\d\d(?![\d-])")
+_PRINTED_DAY = re.compile(
+    r"(?<![\d.])(?:(\d{4})[ \t]*年[ \t]*)?(\d{1,2})[ \t]*月[ \t]*(\d{1,2})[ \t]*"
+    r"(?:日(?!元|币)|号(?!线|楼|球员|车|房|桌|门|机|选手|站|窗口|柜台))"
+)
+
+
+def _calendar_view(text, evidence):
+    """Compare a rendered date to one whole ISO date, never to a pool of digits."""
+    from datetime import date
+
+    dates = set()
+    for match in _ISO_DAY.finditer(_URL.sub(" ", evidence)):
+        try:
+            dates.add(date.fromisoformat(match[0]))
+        except ValueError:
+            continue
+    if not dates:
+        return text
+
+    def render(match):
+        year, month, day = match.groups()
+        if not year and re.search(r"\d+[ \t]*年[ \t]*$", text[:match.start()]):
+            return match[0]
+        if any((not year or int(year) == d.year) and int(month) == d.month and int(day) == d.day for d in dates):
+            return "日期"
+        return match[0]
+
+    return _PRINTED_DAY.sub(render, text)
+
+
+_DURATION = {"秒": 1, "分钟": 60, "小时": 3600}
+_AMOUNT_TEXT = r"(?:[0-9]{1,3}(?:,[0-9]{3}){1,4}|[0-9]{1,15})(?:\.[0-9]{1,9})?"
+_DURATION_TEXT = rf"(?<![.0-9,+−负-])({_AMOUNT_TEXT})[ \t]*(秒|分钟|小时)(?!钟|候|[0-9])"
+_PART = re.compile(_DURATION_TEXT + r"(?![ \t]*[0-9半零一二三四五六七八九十两])")
+_EQUIVALENCE = re.compile(
+    _DURATION_TEXT + r"[ \t]*[，,（(]?[ \t]*(?:即|相当于|也就是|等于|折合|=)[ \t]*" + _DURATION_TEXT
+    + r"(?![ \t]*[0-9半零一二三四五六七八九十两])"
+)
+
+
+def _verification_text(text, evidence):
+    """Verify an explicit duration conversion, never credit its value elsewhere."""
+    if not _EQUIVALENCE.search(text):
+        return text
+    from fractions import Fraction
+
+    def quantity(amount):
+        return Fraction(amount.replace(",", ""))
+
+    def standalone(match):
+        return not match.string[:match.start()].rstrip().endswith(tuple(_DURATION))
+
+    trusted = {(quantity(m[1]), m[2]) for m in _PART.finditer(_URL.sub(" ", evidence)) if standalone(m)}
+
+    def check(match):
+        n, unit, other, target = match.groups()
+        if unit == target or not standalone(match) or (quantity(n), unit) not in trusted:
+            return match[0]
+        if quantity(n) * _DURATION[unit] != quantity(other) * _DURATION[target]:
+            raise ValueError("时长换算的数字和原数不等，请核对单位和算式")
+        # Only omit the verified occurrence in this temporary view. Keep
+        # checking the source number, all other numbers and the actual quotes.
+        return match[0][:match.start(3) - match.start()] + target
+
+    return _EQUIVALENCE.sub(check, _URL.sub(" ", text))
 
 
 def _speech_key(text):
@@ -246,7 +364,9 @@ def verify_revision(source, original, result, keep=()):
     if any(result.count(s) < original.count(s) for s in keep):
         raise ValueError("核对后丢失指定原话")
     known = set(_number_keys(original)) | set(_number_keys(source))
-    for number in _number_keys(result):
+    evidence_text = source + "\n" + original
+    view = _calendar_view(_verification_text(result, evidence_text), evidence_text)
+    for number in _number_keys(_clock_view(view, evidence_text)):
         if number not in known:
             raise ValueError(f"定稿出现材料和待核稿中没有的数字 {_excerpt(number)}，请核实")
     prior = set(_speech_keys(original))

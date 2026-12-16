@@ -400,8 +400,7 @@ def detect_prompt_platform(text):
     return detect_prompt_platform_choice(text)[0]
 
 
-def link_text_request(prompt):
-    """A reversible chat-only answer. Never confirm a publishing state here."""
+def _single_link(prompt):
     urls = LINK_RE.findall(prompt)
     if len(urls) != 1 or len(re.findall(r"https?://", prompt, re.I)) != 1:
         return False
@@ -412,6 +411,19 @@ def link_text_request(prompt):
         if link.port == 0:
             return False
     except ValueError:
+        return False
+    return True
+
+
+def article_url(prompt):
+    """Only for hosts already in single-link article mode, never infer intent."""
+    return (isinstance(prompt, str) and bool(LINK_RE.fullmatch(prompt.strip()))
+            and _single_link(prompt))
+
+
+def link_text_request(prompt):
+    """A reversible chat-only answer. Never confirm a publishing state here."""
+    if not _single_link(prompt):
         return False
     intent = request_text(prompt)
     request = re.search(WECHAT_ARTICLE_REQUEST, intent)
@@ -650,7 +662,7 @@ def main():
     parser.add_argument(
         "--phase",
         default="draft",
-        choices=("resume", "task-list", "draft", "layout", "delivery", "link-text"),
+        choices=("resume", "task-list", "draft", "layout", "delivery", "link-text", "article-url"),
         help="即将进入的阶段",
     )
     parser.add_argument("--platform", default="", help="命令正在处理的发布平台，用于和任务状态交叉校验")
@@ -664,8 +676,9 @@ def main():
         print("新任务入口只用 --from-prompt；正式写作、排版和交付阶段只用任务状态文件。")
         return 2
 
-    if args.phase == "link-text":
-        if args.from_prompt and link_text_request(args.from_prompt):
+    if args.phase in ("link-text", "article-url"):
+        check = article_url if args.phase == "article-url" else link_text_request
+        if args.from_prompt and check(args.from_prompt):
             print("[文字草稿] 仅在对话中返回公众号文章。先读取并核实网页，不创建发布状态。")
             return 0
         print("[转常规入口] 请按原始委托运行 task-list 检查。")
