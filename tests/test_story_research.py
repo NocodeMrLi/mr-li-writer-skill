@@ -1,8 +1,13 @@
+import json
 import unittest
 from unittest.mock import Mock
 from scripts.story_research import research, selection, queries, pitch_request
 from scripts.writer import draft_request, compose
 from scripts.editorial_focus import focus
+
+
+def audit(*edits):
+    return json.dumps({"checks": ["标题有据", "正文已核对"], "edits": list(edits)})
 
 
 class StoryTests(unittest.TestCase):
@@ -43,8 +48,8 @@ class StoryTests(unittest.TestCase):
         def respond(key, prompt):
             calls[key] = prompt
             return {"read": '{"lines":[4]}', "draft":article, "reader":"OK",
-                    "desk":article, "review":"OK"}[key]
-        self.assertEqual(compose(self.brief, self.source, respond), article)
+                    "desk":article, "review":"OK", "audit":audit()}[key]
+        self.assertEqual(compose(self.brief, self.source, respond, feedback=lambda _: ""), article)
         self.assertNotIn("开馆延后", calls["draft"])
         self.assertNotIn("example.org", calls["reader"])
         self.assertIn("开馆延后", calls["desk"])
@@ -67,14 +72,18 @@ class StoryTests(unittest.TestCase):
                 calls[key] = prompt
                 return {"read": '{"lines":[4]}', "draft": article, "reader": "OK",
                         "desk": article, "review": "标题重复", "revise": article + "有988本书。",
-                        "revise-retry": article}[key]
+                        "revise-retry": article, "audit": audit()}[key]
             editor = Mock(return_value="标题重复") if external else ""
             self.assertEqual(compose(self.brief, self.source, respond, feedback=editor), article)
-            self.assertEqual("review" in calls, not external)
+            self.assertNotIn("review", calls)
+            self.assertEqual("audit" in calls, not external)
             if external:
                 editor.assert_called_once_with(article)
-            self.assertIn("标题重复", calls["revise"])
-            self.assertNotIn("开馆延后", calls["revise-retry"])
+                self.assertIn("标题重复", calls["revise"])
+                self.assertNotIn("开馆延后", calls["revise-retry"])
+            else:
+                self.assertEqual(list(calls), ["read", "draft", "audit"])
+                self.assertIn("开馆延后", calls["audit"])
 
     def test_followup_uses_latest_text_and_fails_closed(self):
         from scripts.writer import revise_story
@@ -102,3 +111,62 @@ class StoryTests(unittest.TestCase):
         from scripts.story_research import search_request
         self.assertIn("旧版", search_request(self.brief, "软件上线新版本"))
         self.assertNotIn("旧版", search_request(self.brief, "音乐节开场"))
+
+    def test_check_without_editor(self):
+        article = "# 旧馆仍开门\n\n旧馆仍开门。"
+        calls = {}
+        def respond(key, prompt):
+            calls[key] = prompt
+            return {"read": '{"lines":[4]}', "draft": article + "新馆不会开了。",
+                    "audit": audit({"old": "新馆不会开了。", "new": ""}),
+                    "audit-2": audit()}[key]
+        self.assertEqual(compose(self.brief, self.source, respond), article)
+        self.assertIn("新馆不会开了。", calls["audit"])
+        self.assertIn("开馆延后", calls["audit"])
+        self.assertNotIn("新馆不会开了。", calls["audit-2"])
+
+    def test_bounded_rechecks_and_atomic_retry(self):
+        from scripts.story_check import audit_story
+        article = "# 旧馆仍开门\n\n旧馆仍开门。"
+        swap = audit({"old": "仍开门。", "new": "还开着。"})
+        respond = Mock(side_effect=[audit({"old": "仍开门。", "new": "开门到10点。"}),
+                                    swap, audit()])
+        self.assertTrue(audit_story(self.brief, self.source, article, respond).endswith("还开着。"))
+        self.assertEqual([c.args[0] for c in respond.call_args_list], ["audit", "audit-fix-1", "audit-2"])
+        self.assertNotIn("10点", respond.call_args.args[1])
+        for replies in (["缺答", "oops"], ["OK", '{"checks":["标题"],"edits":[]}'],
+                        [swap, audit({"old": "还开着。", "new": "仍开门。"})]):
+            with self.assertRaises(ValueError):
+                audit_story(self.brief, self.source, article, Mock(side_effect=replies))
+
+    def test_audit_tolerates_only_structural_trailing_commas(self):
+        from scripts.story_check import audit_story
+        article = "# 旧馆仍开门\n\n旧馆仍开门。"
+        reply = '{"checks":["标题","正文",],"edits":[{"old":"旧馆仍开门。","new":"旧馆照常开门。",},],}'
+        respond = Mock(side_effect=[reply, audit()])
+        self.assertTrue(audit_story(self.brief, self.source, article, respond).endswith("旧馆照常开门。"))
+        respond = Mock(side_effect=[audit({"old": "旧馆仍开门。", "new": "代码为a,]b。"}), audit()])
+        self.assertIn("a,]b", audit_story(self.brief, self.source, article, respond))
+
+    def test_public_account_short_request_uses_same_automatic_review(self):
+        from scripts.writer import _story
+        self.assertTrue(_story("根据链接写篇公众号", self.source))
+        for brief in ("只改标点", "把链接改写成公众号", "根据链接给公众号写详细对比"):
+            self.assertFalse(_story(brief, self.source))
+
+    def test_selected_excerpt_keeps_identity_and_date_from_own_page(self):
+        source = "https://a.test\n开馆\n2026-05-01\n甲馆\nhttps://b.test\n闭馆\n2026-06-15\n本馆维修。"
+        self.assertEqual(selection(source, '{"lines":[8]}'),
+                         ["https://b.test", "闭馆", "2026-06-15", "本馆维修。"])
+        self.assertEqual(selection(source, '{"lines":[2,3,4]}'),
+                         ["https://a.test", "开馆", "2026-05-01", "甲馆"])
+
+    def test_keep_lead_for_anaphora_and_check_publication_date(self):
+        from scripts.story_check import audit_story
+        lead = "市美术馆面向全市中学生举办了一次公益展览。"
+        source = "https://x.test\n画展\n2026-06-01\n日报\n" + lead + "\n本次展览免费。"
+        self.assertIn(lead, selection(source, '{"lines":[6]}'))
+        bad = "# 画展\n\n市美术馆6月1日举行画展。"
+        respond = Mock(side_effect=[audit(), audit({"old": "6月1日", "new": ""}), audit()])
+        self.assertNotIn("6月1日", audit_story(self.brief, source, bad, respond))
+        self.assertEqual(bad, audit_story(self.brief, source + "\n6月1日举行画展。", bad, Mock(return_value=audit())))

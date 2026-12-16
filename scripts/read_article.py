@@ -21,6 +21,7 @@ class Article(HTMLParser):
         super().__init__()
         self.stack = []
         self.sections = []
+        self.closed = set()
         self.meta = {}
         self.title = []
 
@@ -57,6 +58,9 @@ class Article(HTMLParser):
             if self.stack[i][0] == tag:
                 if tag in self.BLOCK:
                     self.handle_data("\n")
+                group = self.stack[i][1]
+                if isinstance(group, list) and (not i or self.stack[i - 1][1] is not group):
+                    self.closed.add(id(group))
                 del self.stack[i:]
                 return
 
@@ -81,17 +85,24 @@ def extract(raw, url):
         lines = [s.strip() for s in "".join(parts).splitlines() if s.strip() and s.strip() != "pagebreak"]
         if lines:
             body = "\n".join(lines)
-            ranked.append((rank, len(body), body))
+            ranked.append((rank, len(body), body, id(parts) in page.closed))
     if not ranked:
         raise ValueError("未识别正文，请查看原页面，不能根据标题或摘要写稿")
-    rank, _, body = max(ranked)
-    if sum(r == rank for r, _, _ in ranked) > 1:
+    rank, _, body, closed = max(ranked)
+    if sum(r == rank for r, *_ in ranked) > 1:
         raise ValueError("有多个候选正文，需核对所选文章")
-    if len(body) < 100 or re.search("登录后阅读|订阅后可|验证后继续|剩余内容需|仅展示部分|付费阅读全文", body):
+    title = page.meta.get("og:title") or "".join(page.title).strip()
+    date = page.meta.get("article:published_time") or page.meta.get("publishdate", "")
+    publisher = page.meta.get("og:site_name") or page.meta.get("source", "")
+    # Complete bulletins can be shorter than a typical article. Require a
+    # closed, explicit body and a full sentence, independent of any caption.
+    bulletin = (rank == 2 and closed and title and date and publisher
+                and any(len(line) >= 40 and line.endswith(("。", "！", "？"))
+                        and not re.match(r"图[注说]|资料图|图片", line)
+                        for line in body.splitlines()))
+    if (len(body) < 100 and not bulletin) or re.search("登录后阅读|订阅后可|验证后继续|剩余内容需|仅展示部分|付费阅读全文", body):
         raise ValueError("正文过短或可能被截断，请核对原页面")
-    return dict(url=url, title=page.meta.get("og:title") or "".join(page.title).strip(),
-                date=page.meta.get("article:published_time") or page.meta.get("publishdate", ""),
-                publisher=page.meta.get("og:site_name") or page.meta.get("source", ""),
+    return dict(url=url, title=title, date=date, publisher=publisher,
                 sha256=hashlib.sha256(raw).hexdigest(), paragraphs=body.splitlines())
 
 

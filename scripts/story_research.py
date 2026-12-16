@@ -80,15 +80,35 @@ def selection(source, reading):
     if not isinstance(indices, list):
         return []
     valid = {i for i in indices if type(i) is int and 1 <= i <= len(rows)}
+    # A selected paragraph may say only “the event”. Keep its own headline
+    # and publication date, never the headline of an unrelated source.
     selected = []
+    context = []
     origin = ""
     for n, row in enumerate(rows, 1):
         if re.fullmatch(r"https?://\S+", row):
             origin = row
+            context = []
+            if n + 1 < len(rows):
+                title, date = rows[n:n + 2]
+                if (not title.startswith(("http://", "https://"))
+                        and len(title) <= 120
+                        and re.match(r"^\d{4}[-/]\d{1,2}[-/]\d{1,2}(?:$|[ T])", date)):
+                    context = [title, date]
         elif n in valid:
             if origin and origin not in selected:
                 selected.append(origin)
-            selected.append(row)
+                if context and re.match(r"^(本次|此次|本届|该|这个|这一|上述)", row):
+                    start = rows.index(origin) + 3
+                    for lead in rows[start:n - 1]:
+                        if lead.startswith(("http://", "https://")):
+                            break
+                        if len(lead) > 18 and lead.endswith(("。", "！", "？")):
+                            context.append(lead)
+                            break
+                selected.extend(context)
+            if row not in context:
+                selected.append(row)
     return selected
 
 

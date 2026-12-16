@@ -504,3 +504,16 @@ class ProseConnections(unittest.TestCase):
         compose(task, reply)
         self.assertIn(task, messages["trim"])
         self.assertNotIn("首日到场30人", messages["trim"])
+
+
+class ShortBulletin(unittest.TestCase):
+    def test_verified_page_structure_for_short_news(self):
+        meta = '<title>场馆开放</title><meta name="source" content="日报"><meta name="publishdate" content="2026-11-01">'
+        text = "市文化馆从下周开始向公众免费开放，周一闭馆维护。去看展览的市民可以提前通过网站预约。"
+        start = '<div id="detailContent"><p>'
+        end = '</p></div>'
+        self.assertEqual(extract((meta + start + text + end).encode(), URL)["paragraphs"], [text])
+        for html in (start + text + end, meta + start + text, meta + start + "资料图：" + text + end,
+                     meta + start + text + "付费阅读全文" + end, meta + start + text[:-1] + end):
+            with self.assertRaises(ValueError):
+                extract(html.encode(), URL)
