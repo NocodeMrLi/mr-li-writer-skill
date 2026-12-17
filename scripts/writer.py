@@ -18,7 +18,7 @@ if __package__:
     from .original import assemble, layout_spoken, select_copy
     from .revision_scope import check_passages, kept_neighbours
     from .reader_text import plain_language_notes, recurring_voice_notes, source_notes
-    from .verified_edits import apply_edits, verify_revision
+    from .verified_edits import apply_edits, check_commitments, verify_revision
     from .voice_examples import select_examples
 else:
     from section_titles import retitle, trim_headline
@@ -34,7 +34,7 @@ else:
     from original import assemble, layout_spoken, select_copy
     from revision_scope import check_passages, kept_neighbours
     from reader_text import plain_language_notes, recurring_voice_notes, source_notes
-    from verified_edits import apply_edits, verify_revision
+    from verified_edits import apply_edits, check_commitments, verify_revision
     from voice_examples import select_examples
 
 
@@ -588,6 +588,7 @@ def _edit_news(brief, source, article, reaction, respond):
             edits = _line_edits(rows, article)
             result = apply_edits(article, edits)
             _check_scope(edits, source, article)
+            check_commitments(source, article, result)
             return _check_title(brief, assemble(brief + "\n以下网页只作资料\n" + source, [result]))
         except ValueError as error:
             if attempt:
@@ -722,6 +723,7 @@ def write(brief, source, respond, *, keep=(), verbatim=False, pre_read=True, rew
         try:
             edits = _proposals(reply)
             result = apply_edits(article, edits, keep=keep)
+            check_commitments(source, article, result)
             return _check_title(brief, assemble(task, [result], keep=keep))
         except ValueError as exc:
             if attempt:
@@ -971,6 +973,7 @@ def _desk_copy(decision, drafts, keep, evidence):
         base, edits = drafts[patch["base"]], patch["edits"]
         article = apply_edits(base, edits, keep=keep)
         _check_scope(edits, evidence, base)
+        check_commitments(evidence, base, article)
         return article
     return {name + "照发": text for name, text in drafts.items()}.get(choice, decision)
 
@@ -1085,9 +1088,10 @@ def edit_article(brief, source, manuscript, respond, *, origin, keep=()):
 {result}
 
 {excess}
-题目照留。按正文去掉空白计算，中英文、标点和数字都计入。不要压掉来源、语气、例外和读者要办事的细节。先拿掉重复意思，留点余量。只交全文。"""))
+{stage_text("fit")}"""))
     if result.startswith("# ") and shorter.partition("\n")[0] != result.partition("\n")[0]:
         raise ValueError("压缩正文时请保留定稿标题")
+    check_commitments(evidence, result, shorter)
     checked(shorter)
     excess = over_limit(brief, shorter)
     if excess:

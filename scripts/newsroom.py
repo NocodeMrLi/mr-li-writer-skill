@@ -17,7 +17,7 @@ STAGES = ("draft", *SECTIONS)
 SECTIONS = {
     **SECTIONS, "polish": "把话写自然", "compare": "改完和原稿对读",
     "retell": "整篇改稿", "repair": "顺着原稿修", "contrast": "替读者选稿", "desk": "整篇签发",
-    "reporting": "代写消息与短评",
+    "reporting": "代写消息与短评", "fit": "压缩定稿",
 }
 
 

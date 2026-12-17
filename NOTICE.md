@@ -18,6 +18,7 @@ The following projects informed the editing workflow.
 - [stop-slop](https://github.com/hardikpandya/stop-slop) and [stop-slop-zh](https://github.com/VincentOld/stop-slop-zh) informed the review of abstract subjects, nominalizations and unnecessary commentary.
 - [qu-ai-wei](https://github.com/LifelongLazyLearner/qu-ai-wei) informed the review of parallel passages and attribution across paragraphs.
 - [human-writing](https://github.com/KKKKhazix/human-writing) also informed the contextual review of repeated phrasing. Our checker flags similarities for review, including across sentences.
+- [DeepSeek Harness Prose Standard](https://github.com/deepseek-ai/deepseek-harness/blob/master/.agents/skills/dsh-prose-standard/SKILL.md) informed the review of obligations, timing and exceptions in Chinese copy and the treatment of repetition in separately read instructions.
 
 ## Upstream licenses for writing and editing
 

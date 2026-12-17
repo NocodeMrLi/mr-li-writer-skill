@@ -146,6 +146,10 @@ class EditArticleTests(unittest.TestCase):
         self.assertEqual(self.run_edit(self.edited, "甲稿照发", fits, keep=["周四才来"]), fits)
         stage, prompt = self.host.call_args.args
         self.assertEqual(stage, "copy-fit")
+        from scripts.newsroom import stage_text
+        self.assertEqual(prompt.count(stage_text("fit")), 1)
+        for call in self.host.call_args_list[:-1]:
+            self.assertNotIn(stage_text("fit"), call.args[1])
         self.assertIn("最多允许12字", prompt)
         self.assertIn(self.edited, prompt)
         for bad in [self.edited, fits.replace("周四再来", "下周再来"), fits + "57元。", "甲稿照发"]:

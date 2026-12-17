@@ -355,6 +355,53 @@ class UnsupportedSpeech(ValueError):
     """An added direct quotation is not attested by the source."""
 
 
+# Only compare conflicting meanings. Wording within one group is interchangeable.
+_MODAL_GROUPS = (("可以",), ("必须",), ("不得", "不可以", "禁止"), ("无需", "不必"))
+_CONFLICTS = {word: tuple(other for group in _MODAL_GROUPS if group != words for other in group)
+              for words in _MODAL_GROUPS for word in words}
+_CONFLICTS.update({"至少": ("最多", ""), "最多": ("至少", ""), "预计": ("",), "尚未": ("",)})
+_QUALIFIER = re.compile("|".join(_CONFLICTS))
+
+
+def _statements(text):
+    # Keep subjects and conditions attached. Splitting at commas could let
+    # an exception for one group authorize a change for another.
+    for line in re.split(r"[。！？；\n]", text):
+        line = re.sub(r"^#{1,6}\s+", "", line.strip())
+        if line:
+            yield re.sub(r"[ \t]+", "", line.replace("**", ""))
+
+
+def check_commitments(source, original, result):
+    """Catch a changed qualifier in an otherwise identical statement.
+
+    A working draft is a comparison point only. It cannot supply evidence
+    for an added number or quote, including during final shortening.
+    """
+    if original == result or not (_QUALIFIER.search(original) or _QUALIFIER.search(source)):
+        return
+    # Commissioned work may have no trusted original. Check the actual
+    # material too, but always allow a correction quoted from that material.
+    before = dict.fromkeys(_statements(original))
+    before.update(dict.fromkeys(_statements(source)))
+    added = set(_statements(result)).difference(before)
+    if not added:
+        return
+    # A replacement changes at most the length of one qualifier. Avoid
+    # rebuilding a long source paragraph for every match in a short summary.
+    longest = max(map(len, added)) + max(map(len, _CONFLICTS))
+    for sentence in before:
+        if len(sentence) > longest:
+            continue
+        for match in _QUALIFIER.finditer(sentence):
+            old = match[0]
+            for new in _CONFLICTS[old]:
+                changed = sentence[:match.start()] + new + sentence[match.end():]
+                if changed in added:
+                    action = f"把“{old}”改成“{new}”" if new else f"删掉“{old}”"
+                    raise ValueError(f"{_excerpt(sentence)} 中{action}会改变原意，请保留原说法或核对材料中的完整原句")
+
+
 def verify_revision(source, original, result, keep=()):
     """Check changes after whole-draft revision, including any final deletions.
 
@@ -363,6 +410,7 @@ def verify_revision(source, original, result, keep=()):
     """
     if any(result.count(s) < original.count(s) for s in keep):
         raise ValueError("核对后丢失指定原话")
+    check_commitments(source, original, result)
     known = set(_number_keys(original)) | set(_number_keys(source))
     evidence_text = source + "\n" + original
     view = _calendar_view(_verification_text(result, evidence_text), evidence_text)
